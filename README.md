@@ -100,10 +100,15 @@ installs and check `brew install --build-from-source` and `brew test` for releas
 
 ### Windows — x64
 
-Copy the entire `package/windows` folder to the destination machine, then launch
+Run `Shadow-Logis-<version>-x64-Setup.exe` to install Shadow Logis and add its
+Start menu shortcut. Setup installs the Microsoft x64 C++ runtime if a
+compatible version is absent. The standalone MSI assumes the runtime is already
+installed. Both installer outputs are unsigned.
+
+For portable use, copy the entire `package/windows` folder and launch
 `bin/shadow-logis.exe`. Keep its supporting files together. Install the
 [Microsoft Visual C++ x64 Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist)
-if needed. The current output is an unsigned portable folder, not an installer.
+if needed.
 
 ## First launch
 
@@ -202,6 +207,28 @@ With GNU Make installed, the equivalent is
 `make windows QT_PREFIX=C:/Qt/6.12.0/msvc2022_64`.
 The desktop executable is `package/windows/bin/shadow-logis.exe`; the console
 entry point is `package/windows/bin/shadow-logis-cli.exe`.
+
+To make the MSI and offline setup executable, install WiX 5.0.2 with the .NET
+SDK. Run the installer script after building the Windows deployment:
+
+```powershell
+dotnet tool install --global wix --version 5.0.2
+wix extension add -g WixToolset.BootstrapperApplications.wixext/5.0.2 WixToolset.Util.wixext/5.0.2
+.\tools\build-windows-installer.ps1
+```
+
+The script re-verifies the deployment, downloads and signature-checks Microsoft's
+x64 Redistributable, and writes both installers to
+`package/windows-installer-<version>`. Set `-MinimumRuntimeVersion` to match
+the build toolchain when using a different toolset. Installing or removing
+Shadow Logis through Setup leaves workspace files outside the program directory
+and the shared C++ runtime in place.
+
+For public Windows 11 packages, pass `-QtNotices` to `build-windows.ps1`.
+Use a directory containing `Qt-version.txt` (the matching Qt DLL product
+version), `Qt-notice.txt`, `GPL-3.0-only.txt`, `LGPL-3.0-only.txt`, and
+`Qt-third-party-notices.zip`. Provide matching Qt runtime sources alongside
+the downloads. This build uses Windows 11's system ICU and Direct3D libraries.
 
 ### Package builds
 

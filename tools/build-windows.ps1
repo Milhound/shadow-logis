@@ -2,6 +2,7 @@
 [CmdletBinding()]
 param(
     [string]$QtPrefix = $env:QT_ROOT_DIR,
+    [string]$QtNotices,
     [ValidateRange(1, 1024)][int]$Jobs = 4
 )
 Set-StrictMode -Version Latest
@@ -31,6 +32,20 @@ $QtPrefix = (Resolve-Path -LiteralPath $QtPrefix).Path
 if (-not (Test-Path -LiteralPath (Join-Path $QtPrefix 'bin/windeployqt.exe'))) {
     throw 'The selected Qt kit has no windeployqt.exe deployment tool.'
 }
+$NoticeFiles = @('Qt-notice.txt', 'GPL-3.0-only.txt', 'LGPL-3.0-only.txt', 'Qt-third-party-notices.zip')
+if ($QtNotices) {
+    $QtNotices = (Resolve-Path -LiteralPath $QtNotices).Path
+    foreach ($Name in $NoticeFiles + 'Qt-version.txt') {
+        if (-not (Test-Path -LiteralPath (Join-Path $QtNotices $Name) -PathType Leaf)) {
+            throw "Missing Qt distribution notice: $Name"
+        }
+    }
+    $QtVersion = (Get-Item -LiteralPath (Join-Path $QtPrefix 'bin/Qt6Core.dll')).VersionInfo.ProductVersion
+    $NoticeVersion = (Get-Content -LiteralPath (Join-Path $QtNotices 'Qt-version.txt') -Raw).Trim()
+    if ([version]$QtVersion -ne [version]$NoticeVersion) {
+        throw "Qt notices cover $NoticeVersion, but the selected kit is $QtVersion."
+    }
+}
 $ProjectDir = Split-Path -Parent $PSScriptRoot
 $BuildDir = Join-Path $ProjectDir 'build-windows'
 $PackageRoot = Join-Path $ProjectDir 'package'
@@ -56,6 +71,17 @@ try {
         Get-ChildItem -LiteralPath $SqlDrivers -File -Filter '*.dll' |
             Where-Object Name -NE 'qsqlite.dll' |
             ForEach-Object { Remove-Item -LiteralPath $_.FullName }
+    }
+    if ($QtNotices) {
+        # Widgets and PDF preview do not use Qt's optional graphics DLLs. ICU
+        # and the D3D compiler are supplied by Windows 11.
+        foreach ($Name in @('opengl32sw.dll', 'dxcompiler.dll', 'dxil.dll', 'd3dcompiler_47.dll', 'icuuc.dll')) {
+            $File = Join-Path $Stage "bin/$Name"
+            if (Test-Path -LiteralPath $File) { Remove-Item -LiteralPath $File }
+        }
+        foreach ($Name in $NoticeFiles) {
+            Copy-Item -LiteralPath (Join-Path $QtNotices $Name) -Destination (Join-Path $Stage 'share/shadow-logis/licenses')
+        }
     }
     Invoke-Checked 'python.exe' @((Join-Path $PSScriptRoot 'verify_windows_bundle.py'), $Stage)
     $Destination = Join-Path $PackageRoot 'windows'

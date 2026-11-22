@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="Shadow Logis" Manufacturer="Shadow Logis"
+           Version="$(var.AppVersion)" UpgradeCode="70f0be76-6ead-447e-9735-e4f3ff95bfa6"
+           Scope="perMachine">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Shadow Logis is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+    <Icon Id="ShadowLogisIcon" SourceFile="$(var.AppIcon)" />
+    <Property Id="ARPPRODUCTICON" Value="ShadowLogisIcon" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="Shadow Logis">
+        <Directory Id="AppBin" Name="bin" />
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder" />
+
+    <Feature Id="App" Title="Shadow Logis">
+      <ComponentGroupRef Id="ApplicationFiles" />
+      <ComponentRef Id="DesktopExecutable" />
+    </Feature>
+  </Package>
+  <Fragment>
+    <ComponentGroup Id="ApplicationFiles" Directory="INSTALLFOLDER">
+      <Files Include="$(var.Stage)\**">
+        <Exclude Files="$(var.Stage)\bin\shadow-logis.exe" />
+      </Files>
+    </ComponentGroup>
+    <DirectoryRef Id="AppBin">
+      <Component Id="DesktopExecutable" Guid="*">
+        <File Id="ShadowLogisExe" Source="$(var.Stage)\bin\shadow-logis.exe" KeyPath="yes">
+          <Shortcut Id="StartMenuShortcut" Directory="ProgramMenuFolder" Name="Shadow Logis"
+                    Advertise="yes" WorkingDirectory="AppBin" Icon="ShadowLogisIcon" />
+        </File>
+      </Component>
+    </DirectoryRef>
+  </Fragment>
+</Wix>

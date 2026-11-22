@@ -44,10 +44,11 @@ remain separate release gates. Consult dated review notes instead of treating
 historical local results as current platform certification.
 
 Mac packages use an ad-hoc integrity signature, not Developer ID signing or
-notarization. Windows output is an unsigned deployment folder, not an installer;
-the target machine needs the Visual C++ x64 Redistributable. Verify licenses for
-the exact deployed third-party runtimes before distributing bundles. Native
-verifiers exercise packaged runtime components without operational workspaces.
+notarization. Windows deployment folders and WiX installers are unsigned.
+The standalone MSI and deployment folder require the Visual C++ x64
+Redistributable. Setup.exe installs it if needed. Verify licenses for the exact
+deployed third-party runtimes before distributing bundles. Native verifiers
+exercise packaged runtime components without operational workspaces.
 
 ## Implementation reference
 

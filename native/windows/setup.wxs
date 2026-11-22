@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:bal="http://wixtoolset.org/schemas/v4/wxs/bal"
+     xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
+  <Bundle Name="Shadow Logis" Manufacturer="Shadow Logis" Compressed="yes"
+          Version="$(var.AppVersion)" UpgradeCode="3b301e4a-e6f2-432b-ad72-56fedfe56445"
+          IconSourceFile="$(var.AppIcon)">
+    <BootstrapperApplication>
+      <bal:WixStandardBootstrapperApplication Theme="hyperlinkLicense" LicenseUrl="" />
+    </BootstrapperApplication>
+    <util:RegistrySearch Id="VCRuntimeInstalled" Root="HKLM" Bitness="always64"
+                         Key="SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64"
+                         Value="Installed" Variable="VCRuntimeInstalled" Result="value" />
+    <util:RegistrySearch Id="VCRuntimeVersion" Root="HKLM" Bitness="always64"
+                         Key="SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64"
+                         Value="Version" Variable="VCRuntimeVersion" Result="value" />
+    <Chain>
+      <ExePackage Id="VCRuntime" SourceFile="$(var.Redist)" DisplayName="Microsoft Visual C++ x64 Redistributable"
+                  DetectCondition="VCRuntimeInstalled = 1 AND VCRuntimeVersion &gt;= v$(var.MinimumRuntimeVersion)"
+                  InstallArguments="/install /quiet /norestart" PerMachine="yes" Permanent="yes" Vital="yes" />
+      <MsiPackage Id="ShadowLogis" SourceFile="$(var.Msi)" Vital="yes" />
+    </Chain>
+  </Bundle>
+</Wix>

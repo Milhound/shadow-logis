@@ -8,7 +8,7 @@ def source_files(root: Path):
         'native/forms/README.txt',
         'Formula/shadow-logis.rb',
         'native/macos/Info.plist.in',
-        'native/windows/app.rc.in',
+        'native/windows/app.rc.in', 'native/windows/installer.wxs', 'native/windows/setup.wxs',
         '.github/workflows/macos.yml',
         '.github/workflows/windows.yml', '.github/workflows/linux.yml',
         'native/linux/README.txt', 'native/linux/CPackOptions.cmake', 'native/linux/shadow-logis.desktop',
