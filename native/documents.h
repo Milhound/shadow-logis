@@ -1,5 +1,6 @@
 #pragma once
 #include "store.h"
+#include "dotmatrix.h"
 namespace shadowlogis {
 struct AirWaybillContext {
     QString issuer;
@@ -8,6 +9,9 @@ struct AirWaybillContext {
     QString purchaseOrder;
     QString destination;
 };
+// First-use AWB registration: a narrow-carriage printer starts about 1 inch in
+// from the edge of 9.5-inch stock, and -22 mm avoids DC1/DC3 row positions.
+inline constexpr double DefaultAwbHorizontalOffsetMm=-22;
 struct AirWaybillPrintOptions {
     bool preprintedContinuous = false;
     double horizontalOffsetMm = 0;
@@ -32,6 +36,9 @@ void exportDangerousGoods(const Record &record, const QString &path);
 void exportSummary(const Record &record, const QString &path, const QList<Record> &cargo = {});
 void exportAirWaybill(const Record &record, const QString &path, const AirWaybillContext &context = {},
                      const AirWaybillPrintOptions &options = {});
+// Same fields and registration as the text-only PDF, in the printer's own fonts.
+QByteArray airWaybillPrinterData(const Record &record, const AirWaybillContext &context,
+                                 const AirWaybillPrintOptions &options, PrinterEmulation emulation);
 void exportOceanBillOfLading(const Record &record, const QString &path, const QList<Record> &cargo = {},
                             const OceanBillPrintOptions &options = {});
 void exportDockReceipt(const Record &record, const QString &path, const QList<Record> &cargo = {});

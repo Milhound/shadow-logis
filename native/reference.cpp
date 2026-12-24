@@ -22,7 +22,7 @@ ReferenceTable countryReference() {
     for(int i=1;i<=QLocale::LastTerritory;++i) {
         const auto territory=static_cast<QLocale::Territory>(i);
         const auto code=QLocale::territoryToCode(territory);
-        if(code.size()==2) table.rows.append({code,QLocale::territoryToString(territory),{}});
+        if(code.size()==2) table.rows.append(ReferenceRow{code,QLocale::territoryToString(territory),{}});
     }
     std::sort(table.rows.begin(),table.rows.end(),[](const auto &a,const auto &b){return a.name<b.name;});
     return table;

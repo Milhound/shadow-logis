@@ -2,6 +2,8 @@
 #include <QBuffer>
 #include <QDialog>
 #include <QPdfDocument>
+#include <functional>
+#include "dotmatrix.h"
 
 class QComboBox;
 class QLabel;
@@ -19,6 +21,8 @@ public:
     ~DocumentPreview() override;
     void saveCopy(const QString &path) const;
     void printTo(QPrinter &printer);
+    // Offers the printer's own fonts beside the driver-based Print action.
+    void setPrinterText(std::function<QByteArray(PrinterEmulation)> encode);
 private:
     QBuffer buffer;
     QPdfDocument document;
@@ -31,5 +35,8 @@ private:
     void updateState();
     void chooseSavePath();
     void choosePrinter();
+    void sendPrinterText();
+    std::function<QByteArray(PrinterEmulation)> printerText;
+    QPushButton *direct;
 };
 }

@@ -38,14 +38,18 @@ int main(int argc,char **argv) {
         require(welcome.findChild<QPushButton *>("newShipment")->isEnabled(),"Cannot add a shipment to a new workspace");
         require(rememberedWorkspace()==chosen,"Last workspace was not remembered");
         welcome.resize(1100,760); welcome.close(); require(!Preferences().value("window/geometry").toByteArray().isEmpty(),"Window geometry not stored");
+        {
+            AirWaybillPrintOptions freshAwb{true}; OceanBillPrintOptions freshOcean; loadPrintPreferences(freshAwb,freshOcean);
+            require(freshAwb.horizontalOffsetMm==-22 && freshAwb.verticalOffsetMm==0 && freshOcean.horizontalOffsetMm==0,"Default print alignment is wrong");
+        }
         savePrintPreferences(true,1.25,-.75,99.5,100.25); savePrintPreferences(false,-2,3,101,98);
         AirWaybillPrintOptions awb{true}; OceanBillPrintOptions ocean; loadPrintPreferences(awb,ocean);
         require(awb.horizontalOffsetMm==1.25 && awb.verticalOffsetMm==-.75 && ocean.horizontalOffsetMm==-2 && ocean.verticalScalePercent==98,"Print preferences did not reload independently");
         Preferences().setValue("printing/awb/x",std::numeric_limits<double>::quiet_NaN()); loadPrintPreferences(awb,ocean);
-        require(awb.horizontalOffsetMm==0,"Corrupt print settings were accepted");
+        require(awb.horizontalOffsetMm==-22,"Corrupt print settings were accepted");
         QTimer::singleShot(0,&welcome,[&] { auto *dialog=qobject_cast<QDialog *>(QApplication::activeModalWidget()); require(dialog,"Print alignment dialog missing"); dialog->findChild<QDoubleSpinBox *>("printOffsetX")->setValue(20); dialog->reject(); });
         require(!choosePrintRegistration(&welcome,true,awb),"Print cancel accepted");
-        loadPrintPreferences(awb,ocean); require(awb.horizontalOffsetMm==0,"Cancel changed saved print alignment");
+        loadPrintPreferences(awb,ocean); require(awb.horizontalOffsetMm==-22,"Cancel changed saved print alignment");
         const auto root=tmp.filePath("installation"); QDir().mkpath(root+"/Data"); QDir().mkpath(root+"/Backup");
         const auto bytes=synthetic_tps::fixture(); write(root+"/Data/customer.tps",bytes); write(root+"/Backup/BOOKING.TPS",synthetic_tps::fixture(false,false,true));
         write(root+"/Data/INVOICE.TPS",bytes); write(root+"/Data/OBL.TPS",bytes); write(root+"/Data/OBLLINE.TPS",bytes);

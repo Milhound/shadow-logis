@@ -69,6 +69,11 @@ int main(int argc, char **argv) {
         auto *next=preview.findChild<QPushButton *>("previewNext");
         auto *save=preview.findChild<QPushButton *>("previewSave");
         auto *print=preview.findChild<QPushButton *>("previewPrint");
+        auto *asText=preview.findChild<QPushButton *>("previewPrintText");
+        require(asText && asText->isHidden(), "Printer text must be offered only for dot-matrix forms");
+        preview.setPrinterText([](PrinterEmulation) { return QByteArray(); });
+        require(asText->isHidden()!=rawPrintingAvailable(), "Printer text action does not match platform support");
+        preview.setPrinterText({});
         require(view && page && zoom && previous && next && save && print, "Preview controls missing");
         require(waitFor([&] { return view->document()->status()==QPdfDocument::Status::Ready; }), "PDF did not load");
         require(view->document()->pageCount()==3 && page->maximum()==3, "Preview page count");

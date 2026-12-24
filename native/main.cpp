@@ -109,7 +109,7 @@ bool deleteShippingDocument(Store &store,const Record &document,QWidget *parent)
     store.setDocumentDeleted(document,true); return true;
 }
 
-AirWaybillPrintOptions awbPrintProfile{true};
+AirWaybillPrintOptions awbPrintProfile{true,DefaultAwbHorizontalOffsetMm};
 OceanBillPrintOptions oceanPrintProfile;
 template<typename Options>
 bool choosePrintRegistration(QWidget *parent,bool awb,Options &profile) {
@@ -164,7 +164,10 @@ void previewShippingDocument(Store &store,const Record &record,QWidget *parent,c
     QFile pdf(path);
     if (!pdf.open(QIODevice::ReadOnly)) throw std::runtime_error("Could not read the generated document preview.");
     bytes = pdf.readAll();
-    DocumentPreview preview(std::move(bytes),heading,name,parent); preview.exec();
+    DocumentPreview preview(std::move(bytes),heading,name,parent);
+    if (record.source=="AWB.TPS" && options.preprintedContinuous)
+        preview.setPrinterText([&](PrinterEmulation emulation) { return airWaybillPrinterData(record,airWaybillContext(store,record),options,emulation); });
+    preview.exec();
 }
 
 void previewShippingDocument(Store &store,qint64 id,QWidget *parent,const AirWaybillPrintOptions &options={},bool vics=false) {

@@ -369,8 +369,19 @@ The initial field positions were measured from the supplied stock image and
 checked with a local image overlay. Physical feed, top-of-form position,
 tractor margins, driver support and ribbon legibility require a real printer
 test. Use a printer driver that supports this custom continuous page length.
-The native print path renders the preview through Qt at up to 300 dpi; it is
-not a raw ESC/P command stream. Text-only export itself remains vector text.
+Print renders the preview through Qt at up to 300 dpi; it is not a raw ESC/P
+command stream. Text-only export itself remains vector text.
+
+Print as text (macOS and Linux, dot-matrix AWB preview only) instead sends the
+same fields in the printer's own fonts through `lp -o raw`. It targets the
+8-inch OKI ML320 Turbo and uses only commands listed in its user guide. Choose
+the emulation set in the printer menu: IBM PPR (factory setting) or EPSON FX.
+Accents print as base letters; unsupported characters and text that does not fit
+are rejected. Bytes 17 and 19 (DC1/DC3, print suppress off/on) are never sent.
+On 9.5-inch paper the first print column is about 1 inch from the paper edge,
+so the AWB horizontal offset defaults to -22 mm until a user saves their own.
+At -25 mm the driver-based Print action makes the CUPS 9-pin driver emit byte 19
+as a row position; stay near -22 mm and move the tractors for the remainder.
 The program does not send a job until Print is accepted in the print dialog.
 
 Optional command-line PDF creation (read-only against the database):
@@ -502,6 +513,7 @@ native/reference.* Countries, currencies, imported airports and trade terms
 native/main.cpp    Native desktop interface and migration CLI
 native/documents.* Shipment-summary PDF generation and form APIs
 native/airwaybill.cpp AWB values and text-only continuous-stock mapping
+native/dotmatrix.*    Printer-font AWB output for the OKI ML320 Turbo
 native/awbform.cpp    Native vector AWB face (no recovered PDF assets)
 native/appearance.cpp Bundled fonts and desktop-palette-aware UI styling
 native/billoflading.cpp Supplied VICS freight BOL layout and field mapping

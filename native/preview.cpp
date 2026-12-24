@@ -7,6 +7,7 @@
 #include <QDialogButtonBox>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFormLayout>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QMessageBox>
@@ -49,6 +50,8 @@ DocumentPreview::DocumentPreview(QByteArray pdf, const QString &title, QString s
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close);
     save = buttons->addButton("Save PDF…", QDialogButtonBox::ActionRole); save->setObjectName("previewSave");
     print = buttons->addButton("Print…", QDialogButtonBox::ActionRole); print->setObjectName("previewPrint");
+    direct = buttons->addButton("Print as text…", QDialogButtonBox::ActionRole); direct->setObjectName("previewPrintText"); direct->hide();
+    connect(direct, &QPushButton::clicked, this, [this] { sendPrinterText(); });
     layout->addWidget(buttons);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     connect(save, &QPushButton::clicked, this, [this] { chooseSavePath(); });
@@ -132,6 +135,32 @@ void DocumentPreview::choosePrinter() {
     if (dialog.exec()!=QDialog::Accepted) return;
     try { printTo(printer); Preferences().setValue("printing/lastPrinter",printer.printerName()); message->setText("Document sent to the printer at actual size."); }
     catch (const std::exception &e) { QMessageBox::critical(this,"Could not print",QString::fromUtf8(e.what())); }
+}
+
+void DocumentPreview::setPrinterText(std::function<QByteArray(PrinterEmulation)> encode) {
+    printerText=std::move(encode); direct->setVisible(bool(printerText) && rawPrintingAvailable());
+}
+
+void DocumentPreview::sendPrinterText() {
+    QDialog dialog(this); dialog.setObjectName("printerTextSetup"); dialog.setWindowTitle("Print as text · OKI ML320 Turbo");
+    auto *layout=new QVBoxLayout(&dialog);
+    auto *note=new QLabel("Uses the printer's own fonts instead of sending a picture. The emulation must match the printer: press SHIFT + SEL, then GROUP, to print its current setting. Position the form at top of form before printing.");
+    note->setWordWrap(true); note->setMinimumWidth(470); layout->addWidget(note);
+    auto *form=new QFormLayout; layout->addLayout(form); Preferences preferences;
+    auto *printers=new QComboBox; printers->setObjectName("printerTextQueue"); printers->addItems(QPrinterInfo::availablePrinterNames());
+    printers->setCurrentIndex(printers->findText(preferences.value("printing/textPrinter",preferences.value("printing/lastPrinter")).toString()));
+    auto *emulation=new QComboBox; emulation->setObjectName("printerTextEmulation"); emulation->addItems({"IBM PPR (factory setting)","EPSON FX"});
+    emulation->setCurrentIndex(preferences.value("printing/textEmulation").toString()=="epson" ? 1 : 0);
+    form->addRow("Printer",printers); form->addRow("Printer emulation",emulation);
+    auto *buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel); buttons->button(QDialogButtonBox::Ok)->setText("Print");
+    layout->addWidget(buttons); connect(buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept); connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+    if (dialog.exec()!=QDialog::Accepted) return;
+    try {
+        const bool epson=emulation->currentIndex()==1;
+        sendRawPrintJob(printerText(epson ? PrinterEmulation::EpsonFx : PrinterEmulation::IbmProprinter),printers->currentText(),windowTitle());
+        preferences.setValue("printing/textPrinter",printers->currentText()); preferences.setValue("printing/textEmulation",epson ? "epson" : "ibm");
+        message->setText("Text sent to the printer.");
+    } catch (const std::exception &e) { QMessageBox::critical(this,"Could not print",QString::fromUtf8(e.what())); }
 }
 
 void DocumentPreview::printTo(QPrinter &printer) {

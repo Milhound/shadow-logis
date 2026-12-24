@@ -7,6 +7,7 @@
 #include <QFile>
 #include <QJsonArray>
 #include <QPainter>
+#include <QBuffer>
 #include <QPdfWriter>
 #include <QRegularExpression>
 #include <QSaveFile>
@@ -55,7 +56,7 @@ QString normalizedLines(QString value) {
 }
 class AirWaybillPainter {
 public:
-    explicit AirWaybillPainter(QPdfWriter &writer,const AirWaybillPrintOptions &options) : painter(&writer), options(options) {
+    explicit AirWaybillPainter(QPdfWriter &writer,const AirWaybillPrintOptions &options,QList<PlacedText> *placed=nullptr) : painter(&writer), options(options), placed(placed) {
         if (!painter.isActive()) throw std::runtime_error("Could not create the air waybill.");
         const auto fonts = QFontDatabase::families();
         for (const auto &candidate : {"Times New Roman", "Times", "Liberation Serif", "DejaVu Serif"})
@@ -265,6 +266,7 @@ public:
 private:
     QPainter painter;
     AirWaybillPrintOptions options;
+    QList<PlacedText> *placed;
     QString family="serif";
     QString headerFamily="sans-serif";
     static double interpolate(double value,const QList<double> &from,const QList<double> &to) {
@@ -337,7 +339,16 @@ private:
             if (height<=rectangle.height()+.01) {
                 painter.save(); painter.setPen(Qt::black); painter.setClipRect(rectangle);
                 const double offset=alignment.testFlag(Qt::AlignVCenter) ? (rectangle.height()-height)/2 : 0;
-                layout.draw(&painter,rectangle.topLeft()+QPointF(0,offset)); painter.restore(); return true;
+                layout.draw(&painter,rectangle.topLeft()+QPointF(0,offset)); painter.restore();
+                if (placed) {
+                    const auto box=painter.worldTransform().mapRect(rectangle);
+                    for (int i=0;i<layout.lineCount();++i) {
+                        const auto line=layout.lineAt(i);
+                        const auto baseline=painter.worldTransform().map(QPointF(0,rectangle.top()+offset+line.y()+line.ascent())).y();
+                        placed->append({layout.text().mid(line.textStart(),line.textLength()).remove(QChar::LineSeparator),box.left(),box.right(),baseline,alignment,bold});
+                    }
+                }
+                return true;
             }
         }
         return false;
@@ -345,13 +356,32 @@ private:
 };
 }
 
-void exportAirWaybill(const Record &record, const QString &path, const AirWaybillContext &context,const AirWaybillPrintOptions &options) {
+namespace {
+void requireAirWaybill(const Record &record,const AirWaybillPrintOptions &options) {
     if (record.source!="AWB.TPS") throw std::runtime_error("An air waybill is required.");
     if (!std::isfinite(options.horizontalOffsetMm) || !std::isfinite(options.verticalOffsetMm) ||
         !std::isfinite(options.horizontalScalePercent) || !std::isfinite(options.verticalScalePercent) ||
         std::abs(options.horizontalOffsetMm)>25 || std::abs(options.verticalOffsetMm)>25 ||
         options.horizontalScalePercent<95 || options.horizontalScalePercent>105 || options.verticalScalePercent<95 || options.verticalScalePercent>105)
         throw std::runtime_error("Registration allows offsets within 25 mm and scale from 95 to 105 percent.");
+}
+}
+
+QByteArray airWaybillPrinterData(const Record &record,const AirWaybillContext &context,const AirWaybillPrintOptions &options,PrinterEmulation emulation) {
+    requireAirWaybill(record,options);
+    if (!options.preprintedContinuous) throw std::runtime_error("Printer text requires the dot-matrix form.");
+    QBuffer scratch; scratch.open(QIODevice::WriteOnly); QList<PlacedText> placed;
+    {
+        QPdfWriter writer(&scratch); writer.setResolution(72);
+        writer.setPageSize(QPageSize(QSizeF(9.5,12),QPageSize::Inch,"AWB 9.5 x 12 single form",QPageSize::ExactMatch));
+        writer.setPageMargins(QMarginsF(0,0,0,0));
+        AirWaybillPainter form(writer,options,&placed); form.draw(record,context);
+    }
+    return encodeDotMatrixForm(std::move(placed),emulation);
+}
+
+void exportAirWaybill(const Record &record, const QString &path, const AirWaybillContext &context,const AirWaybillPrintOptions &options) {
+    requireAirWaybill(record,options);
     QSaveFile file(path);
     if (!file.open(QIODevice::WriteOnly)) throw std::runtime_error(file.errorString().toStdString());
     makeFilePrivate(file);

@@ -1179,3 +1179,21 @@ immutable release archive; it does not replace the source snapshot.
 Native Apple Silicon and Linux CI passed for the release commit. Windows CI
 failed while downloading Qt 6.12.1, before compiling application code; no Windows
 package is included. Clean-machine and physical printer checks remain separate.
+
+2026-12-24 -- Dot-matrix AWB: garbled output and Print as text
+Reported: OKI ML320 Turbo (9-pin, USB, macOS, driver 2.3). AWB text printed about
+1 inch right; a horizontal offset near -25 mm then printed stray characters.
+A simulation of the CUPS 9-pin filter's row positioning on a synthetic AWB put
+13 rows at byte 19 (DC3, print suppress on) at -25 mm, including the AWB number
+row, and none at 0, -20 or -22 mm. This is the probable cause; it has not been
+confirmed on the printer. The offset itself matches an 8-inch carriage on
+9.5-inch paper.
+
+The AWB horizontal offset now defaults to -22 mm; saved alignment is unchanged
+and ocean bills still default to 0.
+
+Added Print as text, which sends printer-font text without graphics. Tests decode
+both emulations and check positions, carriage width, form length and the absence
+of DC1/DC3. No job has been sent to a physical printer or through macOS lp.
+Also named the row type in native/reference.cpp, which did not compile with the
+local Qt 6.12.1 toolchain.
