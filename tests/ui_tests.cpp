@@ -436,12 +436,13 @@ int main(int argc,char **argv) {
         const auto profile=store.companyProfile(); require(profileSaved && profile["contact_id"]==QString::number(contactId),"My company/contact profile not saved");
         bool conflict=false; try { store.saveCompanyProfile(priorProfile,priorProfile); } catch(const std::exception &) { conflict=true; } require(conflict,"Stale company profile overwrote settings");
         CompanyProfileDialog cancelProfile(store); cancelProfile.findChild<QLineEdit *>("profile_company_name")->setText("UNSAVED"); cancelProfile.reject(); require(store.companyProfile()==profile,"Cancel changed company profile");
-        const auto prepared=prepareShipmentDocument(store,store.record(id),"AWB.TPS",&window); require(prepared && prepared->values["NATIVE:COMPANY_PROFILE"].toObject()==profile,"New document did not inherit company profile");
+        auto copied=profile; copied.remove("logo_png"); // Documents copy everything except the logo.
+        const auto prepared=prepareShipmentDocument(store,store.record(id),"AWB.TPS",&window); require(prepared && prepared->values["NATIVE:COMPANY_PROFILE"].toObject()==copied,"New document did not inherit company profile");
         const auto context=airWaybillContext(store,*prepared); require(context.agentAddress.first()=="Example Logistics","AWB issuing agent did not use profile");
         auto newDock=applyCompanyProfile(documentFromBooking(store.record(id),store.blankRecord("DODR.TPS")),profile); const auto savedDock=store.record(store.save(newDock));
         require(savedDock.values["NATIVE:FORWARDER_ADDRESS"].toString().contains("agent@example.invalid"),"Forwarder contact did not prepopulate");
         auto changedProfile=profile; changedProfile["company_name"]="Changed company"; store.saveCompanyProfile(changedProfile,profile);
-        require(store.record(savedDock.id).values["NATIVE:COMPANY_PROFILE"].toObject()==profile,"Profile changes rewrote existing document");
+        require(store.record(savedDock.id).values["NATIVE:COMPANY_PROFILE"].toObject()==copied,"Profile changes rewrote existing document");
         store.backup(tmp.filePath("profile-backup.sqlite")); Store backup(tmp.filePath("profile-backup.sqlite")); require(backup.companyProfile()==changedProfile,"Backup omitted company profile");
         QTextStream(stdout)<<"PASS: compact editor visibility; add/edit shipment; hidden Status preserved; column order persistence; Escape/mouse details close and popup/editor isolation; separate address book add/edit and workspace preservation; six document layouts and save/reopen; nested Add/Edit/View/Delete and save-before-create; unsaved previews and initial cargo; document delete/restore; company profile defaults, cancellation, conflicts and backup; delete cancellation, deletion and restore; documents preserved; deleted references reserved. Input database untouched.\n";
     } catch(const std::exception &e) { QTextStream(stderr)<<"FAILED: "<<e.what()<<'\n'; return 1; }

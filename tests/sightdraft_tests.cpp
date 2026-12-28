@@ -54,11 +54,11 @@ int main(int argc,char **argv) {
         const auto logoPath=temp.filePath("logo.png"); check(logo.save(logoPath),"Synthetic logo"); const auto png=companyLogo(logoPath); QFile::remove(logoPath);
         QJsonObject profile{{"company_name","Example Logistics"},{"address","456 Sample Road\nHouston, TX 77032"},{"contact_name","Example Contact"},{"phone","555-0100"},{"email","contact@example.invalid"},{"iata","TEST-IATA"},{"logo_png",QString::fromLatin1(png.toBase64())}};
         Record dock{0,0,"DODR.TPS",{{"DOD:REFERENCE_NUMBER","DEMO-DOCK-001"},{"DOD:DO_NUMBER","DR-123"},{"DOD:SHIPPER_ARRAY",QJsonArray{"Example Exporter","123 Sample Street"}}}};
-        dock=applyCompanyProfile(dock,profile); exportDockReceipt(dock,folder+"/branded-dock-receipt-example.pdf");
+        dock=withCompanyBranding(applyCompanyProfile(dock,profile),profile); exportDockReceipt(dock,folder+"/branded-dock-receipt-example.pdf");
         const auto dockText=extract(folder+"/branded-dock-receipt-example.pdf"); check(dockText.contains("Example Logistics") && dockText.contains("contact@example.invalid") && dockText.contains("DR-123"),"Company header details omitted");
         QFile doc(folder+"/branded-dock-receipt-example.pdf"); check(doc.open(QIODevice::ReadOnly) && doc.readAll().contains("/Subtype /Image"),"Logo was not embedded");
         auto saved=dock; saved.id=1; auto other=profile; other["company_name"]="Changed"; check(applyCompanyProfile(saved,other).values==saved.values,"Default profile rewrote saved document");
-        auto air=applyCompanyProfile(Record{0,0,"AWB.TPS",{}},profile); check(air.values["NATIVE:COMPANY_PROFILE"].toObject()==profile,"Company profile snapshot missing");
+        auto air=applyCompanyProfile(Record{0,0,"AWB.TPS",{}},profile); auto details=profile; details.remove("logo_png"); check(air.values["NATIVE:COMPANY_PROFILE"].toObject()==details,"Company profile snapshot missing");
         rejects([&] { companyLogo(temp.filePath("missing.png")); });
         QTextStream(stdout)<<"PASS: exact amounts, two exchange copies, field preservation, atomic overflow, instruction flags, portable logo and profile snapshots.\n";
     } catch(const std::exception &e) { QTextStream(stderr)<<"FAILED: "<<e.what()<<'\n'; return 1; }

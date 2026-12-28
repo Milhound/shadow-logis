@@ -160,41 +160,66 @@ int main(int argc,char **argv) {
         require(store.cargoLines(dock).size()>=3,"Rule check needs several cargo rows");
         exportDockReceipt(dock,tmp.filePath("dock.pdf"),store.cargoLines(dock)); const auto plain=firstPage(tmp.filePath("dock.pdf")); plain.save(shots+"/dock.png");
         exportOceanBillOfLading(bill,tmp.filePath("bill.pdf"),store.cargoLines(bill),OceanBillPrintOptions{.textOnly=false}); const auto full=firstPage(tmp.filePath("bill.pdf")); full.save(shots+"/bill.png");
+        for(const auto &name : {"dock.pdf","bill.pdf"}) { QPdfDocument pdf; require(pdf.load(tmp.filePath(name))==QPdfDocument::Error::None,"Form PDF"); const auto words=pdf.getAllText(0).text().split(QRegularExpression("\\s+")); require(!words.contains("HM") && words.contains("DESCRIPTION"),"Unused HM column is still printed"); }
         require(cargoRules(plain,408,612)==1 && cargoRules(full,408,612)==1,"Rules still separate the cargo rows");
 
-        // A logo uploaded from one receipt is reused by others, and saved ones can add it.
-        QImage picture(400,120,QImage::Format_RGB32); picture.fill(QColor("#1040c0")); const auto logoPath=tmp.filePath("logo.png"); require(picture.save(logoPath),"Synthetic logo");
-        require(store.companyProfile()["logo_png"].toString().isEmpty(),"Logo unexpectedly set");
-        const auto otherId=store.save(prepareMarineCounterpart(store,store.record(booking.id),bill.id));
-        const auto hasLogo=[&](qint64 id) { return !store.record(id).values["NATIVE:COMPANY_PROFILE"].toObject()["logo_png"].toString().isEmpty(); };
-        store.setLogoPromptSkipped(false);
-        const auto openReceipt=[&](const char *answer) { // Returns the dialogs seen before the editor opens.
-            QStringList seen; RecordEditor editor(store,store.record(dock.id),&window); QTimer watch;
-            QObject::connect(&watch,&QTimer::timeout,&editor,[&] {
+        // Prompt at startup, on opening and on previewing a receipt; the choice is remembered.
+        const auto logoFile=[&](const char *name,const QColor &color) { QImage picture(400,120,QImage::Format_RGB32); picture.fill(color); const auto path=tmp.filePath(name); require(picture.save(path),"Synthetic logo"); return path; };
+        const auto blue=logoFile("blue.png",QColor("#1040c0")),red=logoFile("red.png",QColor("#c01010")); QString chosen; QImage shown;
+        require(store.companyProfile().isEmpty(),"Logo unexpectedly set"); const auto dockValues=store.record(dock.id).values;
+        const auto during=[&](const std::function<void()> &action,const char *answer) { // Records each dialog the action opens.
+            QStringList seen; QTimer watch; shown={};
+            QObject::connect(&watch,&QTimer::timeout,&app,[&] {
                 auto *modal=qobject_cast<QDialog *>(QApplication::activeModalWidget()); if(!modal) return;
                 if(auto *box=qobject_cast<QMessageBox *>(modal)) {
-                    if(box->objectName()=="logoPrompt") { seen<<"prompt"; box->grab().save(shots+"/logo-prompt.png"); for(auto *button : box->buttons()) if(button->text().contains(answer)) { button->click(); return; } }
-                    else { seen<<(box->informativeText().contains("Company profile") ? "guidance" : "unexpected"); box->grab().save(shots+"/logo-later.png"); box->accept(); }
-                } else if(auto *files=qobject_cast<QFileDialog *>(modal)) { seen<<"files"; files->reject(); }
-                else if(modal==&editor) { watch.stop(); modal->reject(); }
-            }); watch.start(20); editor.exec(); return seen;
+                    if(box->objectName()=="logoPrompt") { seen<<"prompt"; for(auto *button : box->buttons()) if(button->text().contains(answer)) { button->click(); return; } }
+                    else { seen<<(box->informativeText().contains("Company profile") ? "guidance" : "unexpected"); box->accept(); }
+                } else if(auto *files=qobject_cast<QFileDialog *>(modal)) {
+                    seen<<"files"; if(chosen.isEmpty()) files->reject(); else { child<QLineEdit>(files,"fileNameEdit")->setText(chosen); static_cast<QDialog *>(files)->accept(); }
+                } else if(auto *pdf=modal->findChild<QPdfView *>("previewView")) {
+                    seen<<"preview"; const auto drawn=pdf->document()->render(0,QSize(1224,1584)); shown=QImage(drawn.size(),QImage::Format_RGB32); shown.fill(Qt::white); { QPainter paint(&shown); paint.drawImage(0,0,drawn); } modal->reject();
+                } else { seen<<"editor"; modal->reject(); }
+            }); watch.start(20); action(); return seen;
         };
-        require(openReceipt("Choose")==QStringList({"prompt","files"}) && !store.logoPromptSkipped(),"Unset logo did not prompt, or canceling the file saved a choice");
-        require(openReceipt("Skip")==QStringList({"prompt","guidance"}) && store.logoPromptSkipped(),"Skip was not saved or did not explain how to add a logo later");
-        require(openReceipt("Skip").isEmpty(),"Skipped prompt appeared again"); { Store reopened(db); require(reopened.logoPromptSkipped() && reopened.companyProfile().isEmpty(),"Skip choice lost or mixed into the profile"); }
-        for(const bool choose : {false,true}) {
-            RecordEditor editor(store,store.record(dock.id)); editor.show(); app.processEvents(); auto *add=child<QPushButton>(&editor,"addCompanyLogo");
-            QTimer::singleShot(0,&editor,[&,choose] { auto *files=qobject_cast<QFileDialog *>(QApplication::activeModalWidget()); if(!files) return; if(!choose) { files->reject(); return; } files->selectFile(logoPath); static_cast<QDialog *>(files)->accept(); });
-            add->click(); require(add->isHidden()==choose,"Logo choice not reflected");
-            if(choose) { editor.grab().save(shots+"/dock-editor.png"); save(editor); } else editor.reject();
-            if(choose) { store.setLogoPromptSkipped(false); require(openReceipt("Skip").isEmpty(),"Prompted although a logo is set"); }
-            require(hasLogo(dock.id)==choose && store.companyProfile()["logo_png"].toString().isEmpty()!=choose,"Logo upload or cancel failed");
+        const auto start=[&] { window.askForLogo(); };
+        const auto openReceipt=[&] { RecordEditor editor(store,store.record(dock.id),&window); editor.exec(); };
+        const auto preview=[&] { previewShippingDocument(store,dock.id,&window); };
+        const auto logoColor=[&] { return shown.pixelColor(180,76); };
+        store.setLogoPromptSkipped(false);
+        require(during(start,"Choose")==QStringList({"prompt","files"}) && !store.logoPromptSkipped(),"Startup did not ask for an unset logo, or canceling saved a choice");
+        require(during(openReceipt,"Choose")==QStringList({"prompt","files","editor"}) && during(preview,"Choose")==QStringList({"prompt","files","preview"}),"Dock receipt did not ask for an unset logo");
+        require(during(start,"Skip")==QStringList({"prompt","guidance"}) && store.logoPromptSkipped(),"Skip was not saved or did not explain how to add a logo later");
+        require(during(start,"Skip").isEmpty() && during(openReceipt,"Skip")==QStringList{"editor"} && during(preview,"Skip")==QStringList{"preview"},"Skipped prompt appeared again");
+        require(logoColor()==QColor(Qt::white),"Logo printed before one was set"); { Store reopened(db); require(reopened.logoPromptSkipped() && reopened.companyProfile().isEmpty(),"Skip choice lost or mixed into the profile"); }
+        store.setLogoPromptSkipped(false); chosen=blue;
+        require(during(start,"Choose")==QStringList({"prompt","files"}) && during(start,"Choose").isEmpty(),"Choosing a logo at startup failed, or it asked again");
+        require(during(preview,"Choose")==QStringList{"preview"} && logoColor().blue()>150 && logoColor().red()<80,"A saved dock receipt did not pick up the new logo"); shown.save(shots+"/dock-logo.png");
+        // Replacing it through the actual Company profile window updates saved receipts too.
+        {
+            CompanyProfileDialog profile(store,&window); chosen=red; during([&] { child<QPushButton>(&profile,"uploadCompanyLogo")->click(); },"");
+            child<QLineEdit>(&profile,"profile_company_name")->setText("Example Logistics"); profile.findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save)->click(); require(profile.result()==QDialog::Accepted,"Company profile not saved");
         }
-        require(!hasLogo(otherId),"Another saved receipt was changed");
-        { RecordEditor editor(store,store.record(otherId)); child<QPushButton>(&editor,"addCompanyLogo")->click(); save(editor); require(hasLogo(otherId),"Existing logo was not reused without another upload"); }
-        const auto next=prepareMarineCounterpart(store,store.record(booking.id),bill.id); { RecordEditor editor(store,next); require(!editor.findChild<QPushButton *>("addCompanyLogo"),"Logo requested although already set"); }
-        const auto branded=store.record(dock.id); exportDockReceipt(branded,tmp.filePath("logo.pdf"),store.cargoLines(branded)); const auto header=firstPage(tmp.filePath("logo.pdf")); header.save(shots+"/dock-logo.png");
-        const auto pixel=header.pixelColor(180,76); require(pixel.blue()>150 && pixel.red()<80,"Logo did not print on the dock receipt");
+        during(preview,""); require(logoColor().red()>150 && logoColor().blue()<80,"Changing the logo in Company profile did not update a saved dock receipt");
+        const auto branded=applyCompanyProfile(documentFromBooking(booking,store.blankRecord("DODR.TPS")),store.companyProfile()); auto changed=store.companyProfile(); const auto before=changed; changed["company_name"]="Renamed"; changed["logo_png"]=QString::fromLatin1(companyLogo(blue).toBase64()); store.saveCompanyProfile(changed,before);
+        const auto printed=withCompanyBranding(branded,store.companyProfile()).values["NATIVE:COMPANY_PROFILE"].toObject(); require(printed["company_name"]=="Example Logistics" && printed["logo_png"]==changed["logo_png"],"Logo refresh changed the company details of a saved receipt");
+        // A 280 x 150 px logo leaves room for the address, also on a receipt saved without one.
+        {
+            QImage picture(280,150,QImage::Format_RGB32); picture.fill(QColor("#1040c0")); const auto path=tmp.filePath("logo280.png"); require(picture.save(path),"Synthetic logo");
+            for(const auto &address : {QString("100 Example Street\nSuite 200\nSample City, TX 77001\nUnited States"),QString("Example Business Park\nBuilding 7\n100 Example Street\nSuite 200\nSample City, TX 77001\nUnited States")}) {
+                const auto prior=store.companyProfile(); auto profile=prior; profile["company_name"]="Example Logistics"; profile["address"]=address; profile["contact_name"]="Example Contact"; profile["phone"]="555-0100"; profile["email"]="contact@example.invalid"; profile["logo_png"]=QString::fromLatin1(companyLogo(path).toBase64()); store.saveCompanyProfile(profile,prior);
+                const auto output=tmp.filePath("address.pdf"); exportDockReceipt(withCompanyBranding(store.record(dock.id),store.companyProfile()),output,store.cargoLines(dock)); const auto page=firstPage(output);
+                page.save(shots+(address.startsWith("100") ? "/dock-address.png" : "/dock-long-address.png")); QPdfDocument pdf; require(pdf.load(output)==QPdfDocument::Error::None,"Address PDF"); const auto text=pdf.getAllText(0).text();
+                for(const auto &line : address.split('\n')+QStringList{"Example Logistics","contact@example.invalid","DOCK RECEIPT"}) require(text.contains(line),"Dock receipt header omitted "+line);
+                int logoRight=0; for(int x=0;x<600;++x) { const auto c=page.pixelColor(x,76); if(c.blue()>150 && c.red()<80) logoRight=x; } require(logoRight>200 && logoRight<340,"Logo overlaps the company address");
+            }
+        }
+        { RecordEditor editor(store,store.record(dock.id)); require(!editor.findChild<QPushButton *>("addCompanyLogo"),"Logo requested although already set"); }
+        require(store.record(dock.id).values==dockValues,"Showing the current logo rewrote a saved receipt");
+        // New receipts store no logo; a copy inside an older one is ignored, even with no profile logo.
+        const auto stored=store.record(store.save(prepareMarineCounterpart(store,store.record(booking.id),bill.id))).values["NATIVE:COMPANY_PROFILE"].toObject();
+        require(!stored.isEmpty() && !stored.contains("logo_png"),"A dock receipt stored its own logo");
+        auto old=store.record(dock.id); old.values["NATIVE:COMPANY_PROFILE"]=QJsonObject{{"company_name","Example Logistics"},{"logo_png","OLD COPY"}};
+        require(withCompanyBranding(old,store.companyProfile()).values["NATIVE:COMPANY_PROFILE"].toObject()["logo_png"]==store.companyProfile()["logo_png"] && !withCompanyBranding(old,{}).values["NATIVE:COMPANY_PROFILE"].toObject().contains("logo_png"),"An old logo copy was used");
 
         // The Cargo window saves all rows together, and Cancel discards.
         for(const bool keep : {false,true}) {

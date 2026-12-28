@@ -13,6 +13,8 @@ QString fieldText(const QString &key, const QJsonValue &value);
 QString dateStorage(const QString &text);
 // Display only: no rounding or changes to stored decimal values.
 QString weightText(const QString &text);
+// For printing only: adds the company profile's current logo and any missing details.
+Record withCompanyBranding(Record document,const QJsonObject &profile);
 // Complete a legacy truncated destination only from an unambiguous matching
 // airport directory entry and the final routing code. Custom text is retained.
 QString airDestinationLabel(const Record &record, const QList<Record> &airports);

@@ -30,7 +30,7 @@ CompanyProfileDialog::CompanyProfileDialog(Store &store,QWidget *parent) : QDial
     setObjectName("companyProfile"); setWindowTitle("Company profile"); resize(660,730);
     const auto prior=store.companyProfile(); auto profile=std::make_shared<QJsonObject>(prior);
     auto *layout=new QVBoxLayout(this);
-    auto *note=new QLabel("Choose your logistics company and contact, then review the details. New documents receive a copy of this profile. Saved documents keep their existing details and logo."); note->setWordWrap(true); layout->addWidget(note);
+    auto *note=new QLabel("Choose your logistics company and contact, then review the details. New documents receive a copy of this profile. Saved documents keep their existing details, but every dock receipt prints the current logo."); note->setWordWrap(true); layout->addWidget(note);
     auto *form=new QFormLayout; layout->addLayout(form);
     auto *customer=new QComboBox; customer->setObjectName("profileCustomer"); customer->addItem("Enter company details",QString());
     for(const auto &r : store.records({"CUSTOMER.TPS"})) customer->addItem(recordTitle(r),QString::number(r.id));

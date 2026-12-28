@@ -25,7 +25,8 @@ class MarineForm {
     bool textOnly;
     double headerShift=0;
     QMap<QString,QString> continued;
-    QList<double> edges{26,121,158,178,426,506,586};
+    // The third column (hazardous mark) has no width: hazard details go in the description.
+    QList<double> edges{26,121,158,158,426,506,586};
     struct Fragment { QList<QStringList> cells; double height; };
     using Page=QList<Fragment>;
     double cargoTop=423, cargoBottom=616;
@@ -211,10 +212,11 @@ private:
         field({26,367,140,37},"PORT OF DISCHARGE",v("DISCHARGE_PORT"),8);
         field({166,367,140,37},"PLACE OF DELIVERY",v("PLACE_OF_DELIVERY"),8);
         field({306,367,280,37},dock ? "ONWARD INLAND ROUTING" : "TYPE OF MOVE / ONWARD ROUTING",dock ? v("ON_NAME") : QStringList{v("TYPE_MOVE"),v("ONWARD_ARRAY")}.filter(QRegularExpression("\\S")).join('\n'),8);
-        const QStringList labels{"MARKS AND NUMBERS","NO. OF\nPKGS.","HM","DESCRIPTION OF PACKAGES AND GOODS","GROSS WEIGHT","MEASUREMENTS"};
+        const QStringList labels{"MARKS AND NUMBERS","NO. OF\nPKGS.","","DESCRIPTION OF PACKAGES AND GOODS","GROSS WEIGHT","MEASUREMENTS"};
         for(int i=0;i<6;++i) {
+            if(edges[i+1]==edges[i]) continue;
             box({edges[i],404,edges[i+1]-edges[i],cargoBottom-headerShift-404});
-            text({edges[i]+3,407,edges[i+1]-edges[i]-6,15},labels[i],"Cargo heading",i==2 ? 5.5 : 6.2,i==2 ? 5.5 : 6.2,true);
+            text({edges[i]+3,407,edges[i+1]-edges[i]-6,15},labels[i],"Cargo heading",6.2,6.2,true);
         }
         rule(26,cargoTop-headerShift,586,cargoTop-headerShift);
     }
@@ -233,7 +235,13 @@ private:
         // Contact details share a line to keep the header compact.
         const auto address=profile["address"].toString().trimmed();
         QStringList contact; for(const auto &key : {"contact_name","phone","email"}) if(!profile[key].toString().trimmed().isEmpty()) contact<<profile[key].toString().trimmed();
-        text({x,29,586-x,38},QStringList{address,contact.join("  |  ")}.filter(QRegularExpression("\\S")).join('\n'),"Company address / contact",8,6);
+        const auto details=[&](const QString &where) { return QStringList{where,contact.join("  |  ")}.filter(QRegularExpression("\\S")).join('\n'); };
+        auto lines=details(address);
+        if(!fits(lines,586-x,38,7)) { // Keep a long address readable by running its lines together.
+            auto parts=address.split('\n'); for(auto &part : parts) part=part.trimmed();
+            parts.removeAll(QString()); lines=details(parts.join(", "));
+        }
+        text({x,29,586-x,38},lines,"Company address / contact",8,6);
     }
     void stockHeader(const Record &r,int page,int pages) {
         const auto v=[&](const QString &key) { return clean(valueText(r.values["OBL:"+key])); };

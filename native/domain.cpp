@@ -65,9 +65,20 @@ QStringList companyAddress(const QJsonObject &profile,bool contactDetails) {
     if(contactDetails) for(const auto &key : {"contact_name","phone","email"}) if(!profile[key].toString().trimmed().isEmpty()) lines<<profile[key].toString().trimmed();
     return lines;
 }
+Record withCompanyBranding(Record document,const QJsonObject &profile) {
+    // A company address saved in the document stays as it is. Without one, print
+    // the current details, unless the document names a different company.
+    auto own=document.values["NATIVE:COMPANY_PROFILE"].toObject();
+    const auto name=own["company_name"].toString().trimmed();
+    if(own["address"].toString().trimmed().isEmpty() && (name.isEmpty() || name==profile["company_name"].toString().trimmed())) own=profile;
+    // The logo always comes from the profile, never from a copy in an older document.
+    own.remove("logo_png"); if(const auto logo=profile["logo_png"].toString(); !logo.isEmpty()) own["logo_png"]=logo;
+    document.values["NATIVE:COMPANY_PROFILE"]=own; return document;
+}
 Record applyCompanyProfile(Record r,const QJsonObject &profile) {
     if(r.id || profile.isEmpty()) return r;
-    r.values["NATIVE:COMPANY_PROFILE"]=profile;
+    auto details=profile; details.remove("logo_png"); // Documents never keep a copy of the logo.
+    r.values["NATIVE:COMPANY_PROFILE"]=details;
     const auto address=companyAddress(profile,true).join('\n');
     if(r.source=="OBL.TPS" || r.source=="DODR.TPS" || r.source=="CERTORGN.TPS") {
         if(valueText(r.values["NATIVE:FORWARDER_ADDRESS"]).trimmed().isEmpty()) r.values["NATIVE:FORWARDER_ADDRESS"]=r.source=="CERTORGN.TPS" ? companyAddress(profile).join('\n') : address;

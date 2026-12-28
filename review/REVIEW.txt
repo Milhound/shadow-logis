@@ -1226,3 +1226,11 @@ Reported: the printed ocean BOL nearly ran off the left paper edge. The text-onl
 layout moves right 0.25 inch; right-hand boxes are 14 pt narrower so they stay
 on the sheet. Full form, dock receipt and AWB positions are unchanged. The new
 position has not been checked on paper.
+
+2026-12-28 -- 0.17.0: logo prompt at startup, current logo on dock receipts
+Reported: no prompt appeared, and a logo added in Company profile did not reach
+an existing dock receipt, because receipts printed the logo copied at creation.
+Documents no longer store a logo; receipts always print the profile's, and the app asks at startup while none
+is set. The company address prints beside the logo, including on receipts saved
+without one; a 280 x 150 px logo was checked. Removed the always-blank HM column from
+dock receipts and full-form ocean BOLs; the description is wider. Offscreen Linux tests only.

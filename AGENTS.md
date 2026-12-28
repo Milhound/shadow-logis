@@ -264,7 +264,8 @@ Limitations that matter before operational use:
     acceptance are not established by generating the draft. Signatures remain
     blank. Packing lists still preview labeled summaries. Certificates render
     their own form; execution and chamber certification remain separate steps.
-  - Marine cargo prints as one continuous body, without rules between rows.
+  - Marine cargo prints as one continuous body, without rules between rows or an
+    HM column; hazardous details are written in the description.
     It continues on numbered pages with repeated shipment details,
     including a single long cargo entry. Long routing/instruction text continues
     as explicitly labeled document information, separate from cargo quantities.
@@ -350,12 +351,14 @@ Limitations that matter before operational use:
     details; sight drafts use its contact-in-case-of-need block. New certificates
     prefill the forwarding-agent address and declarant company; packing-list
     summaries include the logistics company. New dock receipts
-    print the logo and company/contact header. A dock receipt without a logo
-    offers Add company logo, which uploads it to the company profile if none is
-    set, or reuses the saved one, and adds it to that receipt on Save. Opening a
-    dock receipt while no logo is set asks for one. Skip is remembered in the
-    workspace and explains how to add a logo later. Existing documents keep their
-    details when the profile changes. Logo placement elsewhere is not enabled.
+    print the logo and company/contact header. Dock receipts,
+    including saved and imported ones, always print the current profile logo.
+    Documents never store the logo, and copies in older records are ignored. The company name, address and contact print
+    beside the logo, from the profile when the receipt has no address saved. While none is set, the app asks at startup and
+    before a dock receipt opens or previews. Skip is remembered in the workspace
+    and explains how to add a logo later; the editor also offers Add company logo.
+    Other company details in existing documents stay unchanged when the profile
+    changes. Logo placement elsewhere is not enabled.
   - Sight drafts are available from the shipment tab and the shipment editor,
     including the 43 imported SIGHT.TPS records. The editor groups payment,
     banks, enclosures and handling instructions. Preview produces First and
