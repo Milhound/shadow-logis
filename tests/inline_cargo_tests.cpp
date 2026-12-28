@@ -115,7 +115,7 @@ int main(int argc,char **argv) {
         auto agent=store.blankRecord("CUSTOMER.TPS"); agent.values["CUS:NAME"]="Example Forwarding"; agent.values["CUS:ADDRESS"]="1 Agent Road"; agent.values["CUS:CITY_STATE"]="Sample City"; agent.values["CUS:COUNTRY"]="Canada"; const auto agentId=store.save(agent);
         const auto pick=[&](RecordEditor &editor) {
             QTimer::singleShot(0,&editor,[&] {
-                auto *dialog=child<QDialog>(&editor,"customerPicker"); auto *list=child<QListWidget>(dialog,"customerChoices");
+                auto *dialog=child<QDialog>(&editor,"customerPicker"); require(dialog->windowTitle()=="Choose agent" && child<QPushButton>(&editor,"chooseFORWARDER")->text()=="Choose agent…","Forwarding agent picker mislabeled"); auto *list=child<QListWidget>(dialog,"customerChoices");
                 for(int i=0;i<list->count();++i) if(list->item(i)->data(Qt::UserRole).toLongLong()==agentId) list->setCurrentRow(i);
                 dialog->accept();
             }); child<QPushButton>(&editor,"chooseFORWARDER")->click();

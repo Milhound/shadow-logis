@@ -766,7 +766,7 @@ private:
             auto *box=new QGroupBox("Additional parties / references"); box->setObjectName("additionalParties"); auto *g=grid(box); layout->addWidget(box);
             field(g,0,0,"NOTIFY_ARRAY","Notify party",true); field(g,0,1,"REFERENCE_ARRAY","Export references",true);
             field(g,1,0,"ROUTING_ARRAY","Also notify / domestic routing",true); field(g,1,1,"NATIVE:FORWARDER_ADDRESS","Forwarding agent / references",true);
-            auto *choose=new QPushButton("Choose from address book…"); choose->setObjectName("chooseFORWARDER"); choose->setAutoDefault(false); g->addWidget(choose,2,1,Qt::AlignRight); order<<choose;
+            auto *choose=new QPushButton("Choose agent…"); choose->setObjectName("chooseFORWARDER"); choose->setAutoDefault(false); g->addWidget(choose,2,1,Qt::AlignRight); order<<choose;
             connect(choose,&QPushButton::clicked,this,[this,&store] { try { chooseCustomer(store,"FORWARDER"); } catch(const std::exception &e) { error(this,e); } });
         } else section("Additional parties",{{"NOTIFY_ARRAY","Notify party"}},2,true);
         if(value.source=="AWB.TPS") {
@@ -985,7 +985,7 @@ private:
         } catch(const std::exception &e) { error(this,e); }
     }
     void chooseCustomer(Store &store, const QString &role) {
-        QDialog picker(this); picker.setObjectName("customerPicker"); picker.setWindowTitle("Choose customer"); picker.resize(640, 480);
+        QDialog picker(this); picker.setObjectName("customerPicker"); picker.setWindowTitle(role=="FORWARDER" ? "Choose agent" : "Choose customer"); picker.resize(640, 480);
         auto *layout = new QVBoxLayout(&picker); auto *search = new QLineEdit; search->setPlaceholderText("Search customers");
         auto *list = new QListWidget; list->setObjectName("customerChoices"); layout->addWidget(search); layout->addWidget(list);
         const auto customers = store.records({"CUSTOMER.TPS"});

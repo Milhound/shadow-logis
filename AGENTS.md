@@ -213,8 +213,9 @@ Available:
     The shipment workspace's Cargo shortcut opens the same table in a window
     with its own Save/Cancel.
   - Ocean BOL, dock receipt and certificate editors show Export references above
-    Forwarding agent, as on the printed form. Choose from address book fills the
-    forwarding agent's name and address; it stays free text.
+    Forwarding agent, as on the printed form. Choose agent opens the same address
+    book as the shipper and fills the forwarding agent's name and address; it
+    stays free text.
   - Create dock receipt on an ocean BOL, and Create bill of lading on a dock
     receipt, copy parties, references, forwarding agent, routing, instructions
     and every cargo row into a new independent document. Both are on the
