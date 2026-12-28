@@ -39,4 +39,8 @@ QStringList companyAddress(const QJsonObject &profile,bool contactDetails=false)
 Record applyCompanyProfile(Record record,const QJsonObject &profile);
 QList<QPair<QString,QString>> sightInstructionFields();
 Record documentFromBooking(const Record &booking, Record blank);
+// Unsaved copy for a repeat shipment. Parties, routing, descriptions, notes and
+// rates remain; pieces, weights, dates and one-off numbers return to blank.
+Record repeatShipmentRecord(const Record &source, const Record &blank, const QString &reference);
+bool isShipmentSpecificField(const QString &key);
 }

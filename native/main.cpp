@@ -1253,6 +1253,8 @@ public:
         filters->addWidget(kind);
         addShipmentButton=new QPushButton("Add"); addShipmentButton->setObjectName("newShipment"); addShipmentButton->setProperty("primary",true); filters->addWidget(addShipmentButton);
         editShipmentButton=new QPushButton("Edit"); editShipmentButton->setObjectName("editShipment"); filters->addWidget(editShipmentButton);
+        duplicateShipmentButton=new QPushButton("Duplicate"); duplicateShipmentButton->setObjectName("duplicateShipment"); duplicateShipmentButton->setToolTip("Create a new shipment from the selected one, including its documents."); filters->addWidget(duplicateShipmentButton);
+        connect(duplicateShipmentButton,&QPushButton::clicked,this,[this] { duplicateShipment(); });
         deleteShipmentButton=new QPushButton("Delete"); deleteShipmentButton->setObjectName("deleteShipment"); filters->addWidget(deleteShipmentButton);
         connect(addShipmentButton,&QPushButton::clicked,this,[this] { editShipment(true); });
         connect(editShipmentButton,&QPushButton::clicked,this,[this] { editShipment(false); });
@@ -1410,7 +1412,7 @@ private:
     QLineEdit *search;
     QComboBox *kind;
     QLabel *title;
-    QPushButton *addShipmentButton, *editShipmentButton, *deleteShipmentButton;
+    QPushButton *addShipmentButton, *editShipmentButton, *duplicateShipmentButton, *deleteShipmentButton;
     QPushButton *newButton, *editButton, *exportButton, *cargoButton, *historyButton;
     QPushButton *preprintedButton, *deleteDocumentButton;
     QAction *vicsAction, *resetColumnsAction;
@@ -1498,9 +1500,9 @@ private:
         const bool available=store && store->sources().contains(source());
         newButton->setVisible(section!=4 && !(section==2 && !documentMode()));
         newButton->setText(documentMode() ? (id ? "Create another…" : "Create from shipment…") : section==1 ? "Add contact…" : section==0 ? "Add customer…" : "New document…");
-        for(auto *button : {addShipmentButton,editShipmentButton,deleteShipmentButton}) button->setVisible(section==2);
+        for(auto *button : {addShipmentButton,editShipmentButton,duplicateShipmentButton,deleteShipmentButton}) button->setVisible(section==2);
         addShipmentButton->setEnabled(store && store->sources().contains("BOOKING.TPS"));
-        editShipmentButton->setEnabled(store && bookingSelected()); deleteShipmentButton->setEnabled(store && bookingSelected());
+        duplicateShipmentButton->setEnabled(store && bookingSelected()); editShipmentButton->setEnabled(store && bookingSelected()); deleteShipmentButton->setEnabled(store && bookingSelected());
         newButton->setEnabled(available && (!documentMode() || bookingSelected()));
         editButton->setVisible(section!=4 && !(section==2 && !documentMode())); editButton->setText("Edit");
         if(section<2) editButton->setText(section==1 ? "Edit contact…" : "Edit customer…");
@@ -1565,6 +1567,38 @@ private:
                 search->clear(); refresh(editor.value.id); statusBar()->showMessage(create ? "Shipment added" : "Shipment saved",4000);
             } else refresh(priorId); // Nested documents can be saved while shipment edits are canceled.
             if(documentMode()) { loadShipmentDocuments(priorDocument); updateDetail(); }
+        });
+    }
+    void duplicateShipment() {
+        if(!store || section!=2 || !bookingSelected()) return;
+        guarded([&] {
+            const auto shipment=store->record(bookingSelected()); const auto links=store->linkedDocuments(shipment.id);
+            QStringList included; int skipped=0;
+            for(const auto &[source,label] : DocumentTypes) {
+                int count=0; for(const auto &link : links) if(link.record.source==source && link.match!=DocumentMatch::AmbiguousReference) ++count;
+                if(count) included<<label+": "+QString::number(count);
+            }
+            for(const auto &link : links) if(link.match==DocumentMatch::AmbiguousReference || link.record.source==DangerousGoodsSource) ++skipped;
+            QDialog dialog(this); dialog.setObjectName("duplicateShipmentDialog"); dialog.setWindowTitle("Duplicate shipment");
+            auto *layout=new QVBoxLayout(&dialog); auto *form=new QFormLayout; layout->addLayout(form);
+            form->addRow("Copy from",new QLabel(recordReference(shipment)+"  ·  "+recordTitle(shipment)));
+            auto *reference=new QLineEdit; reference->setObjectName("duplicateReference"); form->addRow("New reference",reference);
+            auto *documents=new QLabel(included.isEmpty() ? QString("None") : included.join("\n")); documents->setObjectName("duplicateDocuments"); form->addRow("Documents",documents);
+            auto *note=new QLabel(QString("Copies the parties, routing, goods descriptions, notes and rates. Pieces, weights, volumes, dates, vessel and flight details, and booking, waybill, bill and purchase order numbers start blank.")
+                +(skipped ? QString("\n\n%1 document(s) will not be copied: dangerous goods declarations, or documents whose reference belongs to more than one shipment.").arg(skipped) : QString()));
+            note->setWordWrap(true); note->setMinimumWidth(460); layout->addWidget(note);
+            auto *problem=new QLabel; problem->setObjectName("duplicateError"); problem->setTextFormat(Qt::PlainText); problem->setWordWrap(true); problem->hide(); layout->addWidget(problem);
+            auto *buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel); auto *create=buttons->button(QDialogButtonBox::Ok); create->setText("Create shipment"); create->setEnabled(false); layout->addWidget(buttons);
+            connect(reference,&QLineEdit::textChanged,&dialog,[=](const QString &text) { create->setEnabled(!text.trimmed().isEmpty()); problem->hide(); });
+            connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+            DuplicatedShipment result;
+            connect(buttons,&QDialogButtonBox::accepted,&dialog,[&] {
+                try { result=store->duplicateShipment(shipment,reference->text()); dialog.accept(); }
+                catch(const std::exception &e) { problem->setText(QString::fromUtf8(e.what())); problem->show(); layout->activate(); dialog.resize(dialog.width(),std::max(dialog.height(),layout->totalHeightForWidth(dialog.width()))); }
+            });
+            if(dialog.exec()!=QDialog::Accepted) return;
+            documentTabs->setCurrentIndex(0); search->clear(); refresh(result.id);
+            statusBar()->showMessage(QString("Shipment created with %1 document(s). Add its pieces, weights and dates.").arg(result.documents),10000);
         });
     }
     void deleteShipment() {

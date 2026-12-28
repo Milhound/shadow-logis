@@ -13,6 +13,7 @@ struct Record {
 };
 enum class DocumentMatch { NativeLink, ShipmentReference, AmbiguousReference };
 struct LinkedDocument { Record record; DocumentMatch match; };
+struct DuplicatedShipment { qint64 id=0; int documents=0, skipped=0; };
 class Store {
 public:
     explicit Store(const QString &path);
@@ -22,6 +23,9 @@ public:
     QList<Record> records(const QStringList &sources, bool includeDeleted = false) const;
     Record record(qint64 id) const;
     qint64 save(const Record &record);
+    // Copies a shipment, its documents and cargo rows under a new reference, in
+    // one transaction. Shipment-specific amounts, dates and numbers start blank.
+    DuplicatedShipment duplicateShipment(const Record &shipment,const QString &reference);
     // Recoverable deletion: preserve shipment, links, raw data and prior versions.
     void setShipmentDeleted(const Record &shipment, bool deleted);
     QList<Record> deletedShipments() const;
@@ -42,6 +46,7 @@ public:
     // Consistent, private snapshot, including history and archived sources. Never overwrites.
     void backup(const QString &destination) const;
 private:
+    Record insertDuplicate(Record record);
     void setRecordDeleted(const Record &record,bool deleted);
     QString connection;
     QSqlDatabase db;

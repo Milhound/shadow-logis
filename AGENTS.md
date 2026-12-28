@@ -101,7 +101,7 @@ Available:
     closing it preserves the shipment selection, search and document tab.
     Database open, migration, backup and reports are in File. Archive contains
     unmatched documents and original PDFs. Workspace can reveal empty bookings.
-  - A compact search bar provides Add, Edit and Delete.
+  - A compact search bar provides Add, Edit, Duplicate and Delete.
     Drag booking column headings to rearrange them. The order is remembered on
     this computer across saves, archive visits and restarts, independently of
     the shipping database. Workspace > Reset booking column order restores the
@@ -118,6 +118,14 @@ Available:
   - Delete removes the shipment from the active list. Workspace > Deleted shipments
     can restore it; linked documents, cargo, history and the reference remain intact.
     Deletion and restoration are versioned and reject conflicting updates.
+  - Duplicate creates a new shipment from the selected one under a new, unused
+    reference, with its AWBs, ocean bills, dock receipts, certificates, packing
+    lists, sight drafts and cargo rows. Parties, routing, descriptions, notes,
+    rates and fees carry over. Pieces, weights, volumes, dates, vessel/voyage/
+    flight, weight-based totals, sale amounts, issued numbers, export references
+    and AWB signature text start blank (isShipmentSpecificField in domain.cpp).
+    It is one transaction and never changes the original. Ambiguous reference
+    matches and dangerous goods declarations are not copied; the dialog says so.
   - Status is hidden from the shipment list, editor and detail view. BOO:STATUS
     remains unchanged in the database and history; possible future cleanup is
     recorded in review/REVIEW.txt. Deleting a shipment does not change Status.

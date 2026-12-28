@@ -164,6 +164,45 @@ Record documentFromBooking(const Record &booking, Record target) {
         if (target.values.contains(prefix+to) && booking.values.contains("BOO:"+from)) target.values[prefix+to]=booking.values["BOO:"+from];
     return target;
 }
+bool isShipmentSpecificField(const QString &key) {
+    static const QStringList suffixes{
+        // Pieces, weights, volumes and dimensions
+        "QTY","PCS","KGS","LBS","CBM","CFT","TOTAL_KGS","TOTAL_LBS","TOTAL_CBM","TOTAL_CFT","WEIGHT_KGS","WEIGHT_LBS","MEASURE_CBM","MEASURE_CFT",
+        "NUMBER_OF_PIECES","GROSS_WEIGHT","CHARGEABLE_WEIGHT","PIECES_TOTAL","GROSS_WEIGHT_TOTAL","DIMENSIONED_WEIGHT","CARGO_VOLUME_CBM",
+        "DESCRIPTION_QUANTITY","DESCRIPTION_LENGTH","DESCRIPTION_WIDTH","DESCRIPTION_HEIGHT","DESCRIPTION_CFT",
+        "VICS_HANDLING_QTY","VICS_ORDER_NUMBER","VICS_ORDER_PACKAGES","VICS_ORDER_WEIGHT","VICS_ORDER_PALLET","VICS_ORDER_INFO",
+        // Amounts that follow from weight or the individual sale; rates and fees remain
+        "LINE_TOTAL","CHARGE_TOTAL","WEIGHT_CHARGE_PPD","WEIGHT_CHARGE_COL","TOTAL_PPD","TOTAL_COL","USAMOUNT","IN_DOLLARS","VICS_VALUE","VICS_COD",
+        // The individual sailing or flight
+        "FLIGHT_DATE1","FLIGHT_DATE2","DATE1","VESSEL_NAME","VOYAGE_NUMBER",
+        // Numbers issued for one shipment
+        "BOOKING_NUMBER","PO_NUMBER","AWB_NUMBER","MAWB_NUMBER","BL_NUMBER","MBL_NUMBER","DOCUMENT_NUMBER","DO_NUMBER","PRO_NUM","SD_NUMBER","LC_NO",
+        "CONSOLIDATION_NUMBER","REFERENCE_ARRAY","VICS_TRAILER","VICS_SEAL","VICS_PRO","VICS_SID","VICS_CID",
+        // Status and air waybill signature text
+        "STATUS","SHIPPER_AGENT_1","SHIPPER_AGENT_2","SHIPPER_AGENT_3","AGENT_SIGNATURE_1","AGENT_SIGNATURE_2","AGENT_SIGNATURE_3"};
+    return isDateField(key) || suffixes.contains(key.section(':',1));
+}
+Record repeatShipmentRecord(const Record &source, const Record &blank, const QString &reference) {
+    if(!source.id || source.source!=blank.source) throw std::runtime_error("Duplicate a saved shipment record.");
+    Record out; out.source=source.source; out.values=source.values;
+    for(auto field=out.values.begin();field!=out.values.end();++field) {
+        if(field.key().endsWith(":REFERENCE_NUMBER")) field.value()=reference;
+        else if(isShipmentSpecificField(field.key())) {
+            const auto empty=blank.values.value(field.key());
+            if(!empty.isUndefined()) field.value()=empty;
+            else if(field.value().isArray()) { QJsonArray rows; for(qsizetype i=0;i<field.value().toArray().size();++i) rows.append(""); field.value()=rows; }
+            else field.value()=isDateField(field.key()) ? "0" : "";
+        }
+    }
+    // Links are set by the store for the new shipment; they never carry over.
+    for(const auto &key : {"NATIVE:BOOKING_ID","NATIVE:MARINE_SOURCE_ID","NATIVE:MARINE_SOURCE_VERSION","NATIVE:DELETED_AT"}) out.values.remove(key);
+    if(out.values.contains("NATIVE:DIMENSION_CALCULATION")) {
+        auto settings=out.values["NATIVE:DIMENSION_CALCULATION"].toObject();
+        if(settings.contains("cbm_rows")) settings["cbm_rows"]=QJsonArray{"0","0","0","0","0"};
+        out.values["NATIVE:DIMENSION_CALCULATION"]=settings;
+    }
+    return out;
+}
 QPair<QString,QString> cargoSource(const QString &source) {
     if (source == "DODR.TPS") return {"DODRLINE.TPS", "DLI:"};
     if (source == "OBL.TPS") return {"OBLLINE.TPS", "OLI:"};

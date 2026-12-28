@@ -402,6 +402,54 @@ qint64 Store::save(const Record &input) {
         return id;
     } catch (...) { db.rollback(); throw; }
 }
+Record Store::insertDuplicate(Record r) {
+    // Runs inside duplicateShipment's transaction. Cargo rows keep the line and
+    // sequence numbers assigned by the caller.
+    const bool cargo=QStringList{"DODRLINE.TPS","OBLLINE.TPS","PLLINE.TPS","CERTLINE.TPS"}.contains(r.source);
+    for(auto field=r.values.begin();field!=r.values.end();++field) {
+        if(cargo || (!field.key().endsWith(":ID_SEQUENCE") && field.key()!="BOO:QUOTE_NUMBER")) continue;
+        QSqlQuery next(db); next.prepare("SELECT COALESCE(MAX(CAST(json_extract(values_json,?) AS INTEGER)),0)+1 FROM records WHERE source=?");
+        next.addBindValue("$.\""+field.key()+"\""); next.addBindValue(r.source); execute(next);
+        if(!next.next()) fail("Cannot allocate record number");
+        field.value()=next.value(0).toString();
+    }
+    QSqlQuery table(db); table.prepare("SELECT table_id FROM datasets WHERE source=? ORDER BY table_id LIMIT 1"); table.addBindValue(r.source); execute(table);
+    if(!table.next()) fail("No imported schema exists for this record type");
+    QSqlQuery insert(db); insert.prepare("INSERT INTO records(source,table_id,values_json) VALUES(?,?,?)");
+    insert.addBindValue(r.source); insert.addBindValue(table.value(0)); insert.addBindValue(json(r.values)); execute(insert);
+    r.id=insert.lastInsertId().toLongLong(); return r;
+}
+DuplicatedShipment Store::duplicateShipment(const Record &shipment,const QString &requested) {
+    const auto reference=requested.trimmed();
+    if(reference.isEmpty()) fail("Enter a reference for the new shipment.");
+    if(!db.transaction()) fail(db.lastError().text());
+    try {
+        const auto original=record(shipment.id);
+        if(original.source!="BOOKING.TPS" || !original.values.value("NATIVE:DELETED_AT").toString().isEmpty()) fail("Select an active shipment to duplicate.");
+        if(original.version!=shipment.version) fail("This shipment changed. Reload it before duplicating it.");
+        // Unlinked documents attach by reference, so theirs must be free as well.
+        for(const auto &existing : records({"BOOKING.TPS","AWB.TPS","OBL.TPS","DODR.TPS","PLIST.TPS","CERTORGN.TPS","SIGHT.TPS",DangerousGoodsSource},true))
+            if(recordReference(existing).trimmed().compare(reference,Qt::CaseInsensitive)==0)
+                fail("Reference "+reference+" is already in use, possibly by a deleted shipment or an archived document. Choose another.");
+        const auto links=linkedDocuments(original.id);
+        DuplicatedShipment result; result.id=insertDuplicate(repeatShipmentRecord(original,blankRecord(original.source),reference)).id;
+        for(auto link=links.crbegin();link!=links.crend();++link) { // Oldest first keeps the sequence order.
+            if(link->match==DocumentMatch::AmbiguousReference || link->record.source==DangerousGoodsSource) { ++result.skipped; continue; }
+            const auto source=record(link->record.id);
+            auto copy=repeatShipmentRecord(source,blankRecord(source.source),reference);
+            copy.values["NATIVE:BOOKING_ID"]=QString::number(result.id);
+            copy=insertDuplicate(copy); ++result.documents;
+            const auto [lineSource,prefix]=cargoSource(source.source); if(lineSource.isEmpty()) continue;
+            const auto blankLine=blankRecord(lineSource);
+            const auto sequence=copy.values[editableFields(source.source).first().first.section(':',0,0)+":ID_SEQUENCE"];
+            for(const auto &line : cargoLines(source)) {
+                auto row=repeatShipmentRecord(line,blankLine,reference); row.values[prefix+"ID_SEQUENCE"]=sequence; insertDuplicate(row);
+            }
+        }
+        if(!db.commit()) fail(db.lastError().text());
+        return result;
+    } catch(...) { db.rollback(); throw; }
+}
 void Store::setShipmentDeleted(const Record &shipment, bool deleted) {
     if(!shipment.id || shipment.source!="BOOKING.TPS") fail("Select a saved shipment");
     setRecordDeleted(shipment,deleted);

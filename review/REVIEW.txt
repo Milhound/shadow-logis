@@ -1197,3 +1197,9 @@ both emulations and check positions, carriage width, form length and the absence
 of DC1/DC3. No job has been sent to a physical printer or through macOS lp.
 Also named the row type in native/reference.cpp, which did not compile with the
 local Qt 6.12.1 toolchain.
+
+2026-12-28 -- Duplicate shipment
+Added Duplicate beside Add / Edit / Delete. Synthetic tests fill every editable
+field of all six document types and check each one is either copied or cleared,
+that originals are unchanged, that used or deleted references are refused, and
+that a failed copy leaves nothing behind. Exercised offscreen on Linux only.
