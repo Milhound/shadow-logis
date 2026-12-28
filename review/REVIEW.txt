@@ -1220,3 +1220,9 @@ full-form ocean BOLs; column lines, positions and page breaks are unchanged.
 Dock receipts without a logo can add one from their editor, and opening one
 prompts for a logo until it is chosen or skipped for that workspace. Offscreen Linux
 tests only.
+
+2026-12-28 -- 0.16.0: text-only ocean BOL moved right
+Reported: the printed ocean BOL nearly ran off the left paper edge. The text-only
+layout moves right 0.25 inch; right-hand boxes are 14 pt narrower so they stay
+on the sheet. Full form, dock receipt and AWB positions are unchanged. The new
+position has not been checked on paper.

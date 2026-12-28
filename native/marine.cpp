@@ -30,9 +30,13 @@ class MarineForm {
     using Page=QList<Fragment>;
     double cargoTop=423, cargoBottom=616;
     static constexpr double leading=10.5;
+    // The scan-based text-only layout printed too close to the left paper edge,
+    // so all of it moves right a quarter inch, in addition to the user's own
+    // alignment. Its right-hand boxes end 18 pt earlier to stay on the sheet.
+    static constexpr double stockShift=18;
 public:
     MarineForm(QPdfWriter &w,bool receipt,const OceanBillPrintOptions &profile) : writer(w),p(&w),dock(receipt),options(profile),textOnly(!receipt && profile.textOnly) {
-        if(textOnly) { edges={8,125,155,155,471,535,604}; cargoTop=362; cargoBottom=620; }
+        if(textOnly) { edges={8,125,155,155,471,535,590}; cargoTop=362; cargoBottom=620; }
         if(!p.isActive()) throw std::runtime_error("Cannot create the marine document.");
         for(const auto &candidate : {"Arial","Liberation Sans","Helvetica","DejaVu Sans"})
             if(QFontDatabase::families().contains(candidate)) { family=candidate; break; }
@@ -106,7 +110,7 @@ public:
         for(int page=0;page<pages.size();++page) {
             if(page && !writer.newPage()) throw std::runtime_error("Cannot add a PDF page.");
             if(textOnly) {
-                p.resetTransform(); p.translate(options.horizontalOffsetMm*72/25.4,options.verticalOffsetMm*72/25.4);
+                p.resetTransform(); p.translate(stockShift+options.horizontalOffsetMm*72/25.4,options.verticalOffsetMm*72/25.4);
                 p.scale(options.horizontalScalePercent/100,options.verticalScalePercent/100);
                 stockHeader(r,page+1,pages.size());
             } else {
@@ -237,23 +241,23 @@ private:
         text({12,132,280,64},v("CONSIGNEE_ARRAY"),"Consignee");
         text({12,205,280,64},v("NOTIFY_ARRAY"),"Notify party");
         text({310,54,135,22},v("BOOKING_NUMBER"),"Booking number");
-        text({451,54,149,22},v("DOCUMENT_NUMBER"),"Document number");
+        text({451,54,135,22},v("DOCUMENT_NUMBER"),"Document number");
         auto refs=v("REFERENCE_ARRAY"); if(refs.isEmpty()) refs=recordReference(r);
-        text({310,80,290,48},refs,"Export references",8);
-        text({310,136,290,60},clean(valueText(r.values["NATIVE:FORWARDER_ADDRESS"])),"Forwarding agent",8);
-        text({310,205,290,60},v("ROUTING_ARRAY"),"Domestic routing",8);
+        text({310,80,276,48},refs,"Export references",8);
+        text({310,136,276,60},clean(valueText(r.values["NATIVE:FORWARDER_ADDRESS"])),"Forwarding agent",8);
+        text({310,205,276,60},v("ROUTING_ARRAY"),"Domestic routing",8);
         text({12,277,150,18},v("PRECARRIAGE_BY"),"Pre-carriage",8);
         text({177,277,120,18},v("PLACE_OF_RECEIPT"),"Place of receipt",8);
-        text({310,277,290,18},v("POINT_OF_ORIGIN"),"Point of origin",8);
+        text({310,277,276,18},v("POINT_OF_ORIGIN"),"Point of origin",8);
         auto carrier=QStringList{clean(valueText(r.values["NATIVE:CARRIER_NAME"])),v("VESSEL_NAME"),v("VOYAGE_NUMBER")}.filter(QRegularExpression("\\S")).join(" / ");
         text({12,300,155,22},carrier,"Exporting carrier / vessel / voyage",8);
         text({177,300,120,22},v("LOAD_PORT"),"Port of loading",8);
-        text({310,300,290,22},v("PIER_TERMINAL"),"Loading terminal",8);
+        text({310,300,276,22},v("PIER_TERMINAL"),"Loading terminal",8);
         text({12,327,150,20},v("DISCHARGE_PORT"),"Port of discharge",8);
         text({177,327,120,20},v("PLACE_OF_DELIVERY"),"Place of delivery",8);
         const auto routing=QStringList{v("TYPE_MOVE"),v("ONWARD_ARRAY")}.filter(QRegularExpression("\\S")).join('\n');
         text({310,327,270,20},continued.contains("TYPE OF MOVE / ONWARD ROUTING") ? "See document information continuation." : routing,"Onward routing",8);
-        if(pages>1) text({510,30,90,12},QString("Page %1 of %2").arg(page).arg(pages),"Page",7,7);
+        if(pages>1) text({510,30,76,12},QString("Page %1 of %2").arg(page).arg(pages),"Page",7,7);
     }
     void stockFooter(const Record &r) {
         const auto v=[&](const QString &key) { return clean(valueText(r.values["OBL:"+key])); };
@@ -263,8 +267,8 @@ private:
         text({177,681,120,18},v("NUMBER_OF_ORIGINALS")=="0" ? "" : v("NUMBER_OF_ORIGINALS"),"Originals",8);
         text({12,720,280,18},v("MBL_NUMBER"),"Master bill of lading",8);
         text({310,681,150,18},v("ISSUED_AT"),"Issued at",8);
-        text({470,681,130,18},fieldText("OBL:DATE",r.values["OBL:DATE"]),"Date",8);
-        text({310,720,290,18},v("BL_NUMBER"),"Bill of lading number",9);
+        text({470,681,116,18},fieldText("OBL:DATE",r.values["OBL:DATE"]),"Date",8);
+        text({310,720,276,18},v("BL_NUMBER"),"Bill of lading number",9);
     }
     static QString dockInstructions(const Record &r) {
         const QString prefix="DOD:";

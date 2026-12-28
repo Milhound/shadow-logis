@@ -379,6 +379,10 @@ and scale; the editor opens the same controls for text-only preview.
 Physical stock size is provisionally US Letter (8.5 x 11 inches); the scanner's
 large PDF dimensions do not establish paper dimensions. Confirm the stock and
 check a physical alignment print before use. PDF printing stays at actual size.
+The whole text-only layout sits a quarter inch right of the scan's positions,
+because the operator's print ran too close to the left edge. This is built into
+the layout, so it also applies with a previously saved alignment; offsets are
+added to it.
 
 ### Preprinted dot-matrix AWBs
 

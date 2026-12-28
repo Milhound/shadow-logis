@@ -47,6 +47,14 @@ int main(int argc,char **argv) {
         QFile stockFile(stock); check(stockFile.open(QIODevice::ReadOnly) && !stockFile.readAll().contains("/Subtype /Image"),"Text-only BoL contains a template image");
         check(pdf.load(stock)==QPdfDocument::Error::None && pdf.pagePointSize(0)==QSizeF(612,792),"Text-only BoL size");
         const auto unshifted=pdf.getAllText(0).boundingRectangle().topLeft(); pdf.close();
+        {
+            // Fill boxes on both sides; ink must clear the left edge by 0.4 in and stay on the sheet.
+            auto wide=ocean; auto wideRow=row; const QString full=QString("WWWW ").repeated(12);
+            for(const auto &key : {"SHIPPER_ARRAY","REFERENCE_ARRAY","ROUTING_ARRAY"}) wide.values["OBL:"+QString(key)]=full;
+            wide.values["OBL:DOCUMENT_NUMBER"]="DOCUMENT-1234567890"; wideRow.values["OLI:MARKS_NUMBERS"]="MARKS"; wideRow.values["OLI:MEASURE_CFT"]="12345.678";
+            exportOceanBillOfLading(wide,temp.filePath("wide.pdf"),{wideRow}); check(pdf.load(temp.filePath("wide.pdf"))==QPdfDocument::Error::None,"Wide BoL load");
+            const auto ink=pdf.getAllText(0).boundingRectangle(); check(ink.left()>=29 && ink.left()<33 && ink.right()>540 && ink.right()<=604.5,"Text-only BoL is off its quarter-inch margin shift"); pdf.close();
+        }
         OceanBillPrintOptions offset; offset.horizontalOffsetMm=5*25.4/72; offset.verticalOffsetMm=7*25.4/72;
         exportOceanBillOfLading(ocean,temp.filePath("shifted.pdf"),{row,fractional},offset);
         check(pdf.load(temp.filePath("shifted.pdf"))==QPdfDocument::Error::None,"Shifted BoL load");
