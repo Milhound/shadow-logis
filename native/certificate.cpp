@@ -78,6 +78,9 @@ public:
                 fragment.height=take*leading+4; pages.last()<<fragment; used+=fragment.height; offset+=take;
             }
         }
+        // The form's frame is drawn exactly a quarter inch from the edge. Bring it
+        // in slightly so its line, too, stays outside that margin.
+        painter.translate(3.06,3); painter.scale(.99,.99);
         for(int page=0;page<pages.size();++page) {
             if(page && !writer.newPage()) throw std::runtime_error("Cannot add a certificate page.");
             painter.fillRect(QRectF(0,0,612,792),Qt::white); painter.setPen(Qt::black);

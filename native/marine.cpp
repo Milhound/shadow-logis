@@ -44,7 +44,7 @@ public:
     }
     void draw(const Record &r,const QList<Record> &cargo) {
         const auto profile=r.values["NATIVE:COMPANY_PROFILE"].toObject();
-        if(dock && !profile.isEmpty() && (!companyAddress(profile,true).isEmpty() || !profile["logo_png"].toString().isEmpty())) { headerShift=58; cargoTop+=headerShift; }
+        if(dock && !profile.isEmpty() && (!companyAddress(profile,true).isEmpty() || !profile["logo_png"].toString().isEmpty())) { headerShift=68; cargoTop+=headerShift; }
         QList<Page> pages{Page{}}; double used=0;
         const auto prefix=cargoSource(r.source).second;
         QList<Record> printableCargo=cargo;
@@ -229,9 +229,9 @@ private:
         if(!bytes.isEmpty()) {
             if(!logo.loadFromData(bytes,"PNG")) throw std::runtime_error("The saved company logo could not be read.");
             const QSizeF area(130,52); const auto scaled=QSizeF(logo.size()).scaled(area,Qt::KeepAspectRatio);
-            p.drawImage(QRectF(QPointF(26,12)+(QPointF(area.width()-scaled.width(),area.height()-scaled.height())/2),scaled),logo); x=170;
+            p.drawImage(QRectF(QPointF(26,22)+(QPointF(area.width()-scaled.width(),area.height()-scaled.height())/2),scaled),logo); x=170;
         }
-        text({x,10,586-x,17},profile["company_name"].toString(),"Company name",12,8,true);
+        text({x,20,586-x,17},profile["company_name"].toString(),"Company name",12,8,true);
         // Contact details share a line to keep the header compact.
         const auto address=profile["address"].toString().trimmed();
         QStringList contact; for(const auto &key : {"contact_name","phone","email"}) if(!profile[key].toString().trimmed().isEmpty()) contact<<profile[key].toString().trimmed();
@@ -241,7 +241,7 @@ private:
             auto parts=address.split('\n'); for(auto &part : parts) part=part.trimmed();
             parts.removeAll(QString()); lines=details(parts.join(", "));
         }
-        text({x,29,586-x,38},lines,"Company address / contact",8,6);
+        text({x,39,586-x,38},lines,"Company address / contact",8,6);
     }
     void stockHeader(const Record &r,int page,int pages) {
         const auto v=[&](const QString &key) { return clean(valueText(r.values["OBL:"+key])); };

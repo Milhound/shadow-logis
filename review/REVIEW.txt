@@ -1234,3 +1234,9 @@ Documents no longer store a logo; receipts always print the profile's, and the a
 is set. The company address prints beside the logo, including on receipts saved
 without one; a 280 x 150 px logo was checked. Removed the always-blank HM column from
 dock receipts and full-form ocean BOLs; the description is wider. Offscreen Linux tests only.
+
+2026-12-28 -- 0.18.0: quarter-inch margins on laser documents
+The dock receipt's logo and company name started 0.16 inch from the top; the
+header and form move down 10 pt, with a slightly shorter cargo area. The
+certificate of origin's frame sat at 0.24 inch and is drawn at 99%. A new test
+measures all sides of each laser document. Not checked on paper.

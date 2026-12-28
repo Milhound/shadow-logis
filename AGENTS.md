@@ -18,6 +18,8 @@ for the product overview, installation and build instructions, and
 - Keep document formats and physical print geometry stable. Measure text in the
   selected form's coordinates; reject overflow without replacing an existing PDF.
   Never disable a layout test merely to make packaging pass.
+- Keep at least a quarter inch clear on all four sides of every laser document;
+  the laser-margins test measures this. Preprinted text-only forms are separate.
 - Use native Qt/C++ on every platform. Build/package scripts do not install host
   dependencies or change system configuration.
 - Run relevant tests for code changes; use `make test` for the full suite and
