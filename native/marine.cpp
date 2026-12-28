@@ -120,7 +120,7 @@ public:
                     double yy=y+4;
                     for(const auto &line : fragment.cells[col]) { text({edges[col]+4,yy,edges[col+1]-edges[col]-8,leading},line,col==1 ? "Package count" : "Cargo",8,col==1 ? 5.5 : 8); yy+=leading; }
                 }
-                y+=fragment.height; rule(26,y,586,y);
+                y+=fragment.height; // One continuous cargo body: no rules between entries.
             }
             if(textOnly) { stockFooter(r); continue; }
             footer(r); text({26,758,560,12},"DRAFT - "+QString(dock ? "Dock receipt" : "Ocean bill of lading")+" | "+recordReference(r)+" | Page "+QString::number(page+1)+" of "+QString::number(pages.size()),"Footer",7,7);

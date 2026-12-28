@@ -23,6 +23,7 @@ int main(int argc, char **argv) {
         QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,temp.path());
         if(argc==1) createSyntheticWorkspace(copy); else { Store input(QString::fromLocal8Bit(argv[1])); input.backup(copy); }
         Store store(copy);
+        store.setLogoPromptSkipped(true);
         // Exercise imported relationships, not just documents created by this test.
         const auto importedBookings=store.records({"BOOKING.TPS"});
         const auto importedDocuments=store.records({"AWB.TPS","OBL.TPS","DODR.TPS","PLIST.TPS","CERTORGN.TPS","SIGHT.TPS",DangerousGoodsSource});

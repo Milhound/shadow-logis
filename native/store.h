@@ -37,6 +37,9 @@ public:
     QList<Record> deletedDocuments() const;
     QJsonObject companyProfile() const;
     void saveCompanyProfile(const QJsonObject &profile,const QJsonObject &expected);
+    // Remembered per workspace, separately from the profile copied into documents.
+    bool logoPromptSkipped() const;
+    void setLogoPromptSkipped(bool skipped);
     QJsonObject migrationReport() const;
     QList<QPair<qint64, QString>> documents() const;
     QByteArray document(qint64 id) const;

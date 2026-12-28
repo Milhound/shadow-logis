@@ -231,6 +231,14 @@ void Store::saveCompanyProfile(const QJsonObject &profile,const QJsonObject &exp
         q.addBindValue(json(profile)); execute(q); if(!db.commit()) fail(db.lastError().text());
     } catch(...) { db.rollback(); throw; }
 }
+bool Store::logoPromptSkipped() const {
+    QSqlQuery q(db); q.prepare("SELECT value FROM metadata WHERE key='logo_prompt_skipped'"); execute(q);
+    return q.next() && q.value(0).toString()=="1";
+}
+void Store::setLogoPromptSkipped(bool skipped) {
+    QSqlQuery q(db); q.prepare("INSERT INTO metadata(key,value) VALUES('logo_prompt_skipped',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value");
+    q.addBindValue(skipped ? "1" : "0"); execute(q);
+}
 QStringList Store::sources() const {
     QSqlQuery q(db); if (!q.exec("SELECT DISTINCT source FROM datasets ORDER BY source")) fail(q.lastError().text());
     QStringList out; while (q.next()) out << q.value(0).toString(); out << DangerousGoodsSource; return out;

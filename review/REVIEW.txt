@@ -1213,3 +1213,10 @@ not take keyboard focus. Export references moved above the forwarding agent,
 which has an address-book picker. Previews open at 100%. Ocean BOLs and dock
 receipts can each be created from the other; onward routing is now copied too.
 Exercised offscreen on Linux only; not yet run on macOS.
+
+2026-12-28 -- 0.15.0: continuous marine cargo body and logo upload
+Removed the horizontal rule drawn after each cargo row on dock receipts and
+full-form ocean BOLs; column lines, positions and page breaks are unchanged.
+Dock receipts without a logo can add one from their editor, and opening one
+prompts for a logo until it is chosen or skipped for that workspace. Offscreen Linux
+tests only.

@@ -18,7 +18,7 @@ int main(int argc,char **argv) {
         QTimer::singleShot(60000,&app,[] { std::exit(2); });
         QTemporaryDir tmp; const auto db=tmp.filePath("ui.sqlite"); if(argc==1) createSyntheticWorkspace(db); else { Store original(QString::fromLocal8Bit(argv[1])); original.backup(db); }
         QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,tmp.path());
-        Store store(db); Window window(db); window.show(); app.processEvents();
+        Store store(db); store.setLogoPromptSkipped(true); Window window(db); window.show(); app.processEvents();
         auto *table=window.findChild<QTableView *>("shipmentsTable"); auto *tabs=window.findChild<QTabBar *>("shipmentDocumentTabs");
         auto *add=window.findChild<QPushButton *>("newShipment"); auto *edit=window.findChild<QPushButton *>("editShipment"); auto *remove=window.findChild<QPushButton *>("deleteShipment");
         require(add && edit && remove && add->isVisible(),"Shipment actions missing");

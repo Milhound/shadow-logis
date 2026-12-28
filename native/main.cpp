@@ -241,7 +241,7 @@ class RecordEditor final : public QDialog {
 public:
     Record value;
     // A draft row is returned to the caller in value; it is not saved here.
-    explicit RecordEditor(Store &store, Record record, QWidget *parent = nullptr, bool draft = false) : QDialog(parent), value(std::move(record)), openedValues(value.values) {
+    explicit RecordEditor(Store &store, Record record, QWidget *parent = nullptr, bool draft = false) : QDialog(parent), value(std::move(record)), workspace(store), openedValues(value.values) {
         setWindowTitle((value.id ? "Edit " : "New ") + QString(value.source == "AWB.TPS" ? "air waybill" : value.source==DangerousGoodsSource ? "dangerous goods declaration" : value.source=="BOOKING.TPS" ? "shipment" : value.source=="OBL.TPS" ? "ocean bill of lading" : value.source=="DODR.TPS" ? "dock receipt" : value.source=="CONTACTS.TPS" ? "contact" : value.source=="CUSTOMER.TPS" ? "customer" : value.source=="CERTORGN.TPS" ? "certificate of origin" : value.source=="PLIST.TPS" ? "packing list" : value.source=="SIGHT.TPS" ? "sight draft" : "record")); resize(820, 760);
         auto *layout = new QVBoxLayout(this);
         const bool document=QStringList{"AWB.TPS","OBL.TPS","DODR.TPS","CERTORGN.TPS","PLIST.TPS","SIGHT.TPS"}.contains(value.source);
@@ -421,7 +421,12 @@ public:
             } catch (const std::exception &e) { saveError->setText(QString::fromUtf8(e.what())); saveError->show(); }
         });
     }
+    int exec() override {
+        try { promptForLogo(); } catch(const std::exception &e) { error(this,e); }
+        return QDialog::exec();
+    }
 private:
+    Store &workspace;
     QJsonObject openedValues;
     CargoRows *cargo=nullptr;
     QMap<QString, QWidget *> editors;
@@ -630,12 +635,43 @@ private:
         connect(view,&QPushButton::clicked,this,[this,&store,saved] { try { if(saved->currentData().toLongLong()) previewShippingDocument(store,saved->currentData().toLongLong(),this); } catch(const std::exception &e) { error(this,e); } });
         refresh();
     }
+    // Asked when a dock receipt opens, until a logo is chosen or the user skips it.
+    void promptForLogo() {
+        auto *add=findChild<QPushButton *>("addCompanyLogo");
+        if(!add || workspace.logoPromptSkipped() || !workspace.companyProfile()["logo_png"].toString().isEmpty()) return;
+        QMessageBox ask(QMessageBox::Question,"Company logo","No company logo has been set. Choose one for your dock receipts?",QMessageBox::NoButton,parentWidget());
+        ask.setObjectName("logoPrompt"); ask.setInformativeText("You only need to do this once. New dock receipts will include the logo.");
+        auto *choose=ask.addButton("Choose logo…",QMessageBox::AcceptRole); auto *skip=ask.addButton("Skip",QMessageBox::RejectRole);
+        ask.setDefaultButton(choose); ask.setEscapeButton(skip); ask.exec();
+        if(ask.clickedButton()==choose) { add->click(); return; }
+        workspace.setLogoPromptSkipped(true);
+        QMessageBox later(QMessageBox::Information,"Company logo","You won't be asked again in this workspace.",QMessageBox::Ok,parentWidget());
+        later.setObjectName("logoLater"); later.setInformativeText("To add a logo later, open Address book → Company profile and choose Upload logo. You can also choose Add company logo while editing a dock receipt."); later.exec();
+    }
+    // Uses the workspace's logo, or uploads one there first if none is set.
+    bool addCompanyLogo(Store &store) {
+        const auto saved=store.companyProfile(); auto profile=saved;
+        if(profile["logo_png"].toString().isEmpty()) {
+            const auto path=QFileDialog::getOpenFileName(this,"Choose company logo",{},"Logo images (*.png *.jpg *.jpeg)"); if(path.isEmpty()) return false;
+            profile["logo_png"]=QString::fromLatin1(companyLogo(path).toBase64()); store.saveCompanyProfile(profile,saved);
+        }
+        // Keep the company details this document was created with; add only the logo.
+        auto own=value.values["NATIVE:COMPANY_PROFILE"].toObject();
+        if(own.isEmpty()) own=profile; else own["logo_png"]=profile["logo_png"];
+        value.values["NATIVE:COMPANY_PROFILE"]=own; return true;
+    }
     void buildDocumentEditor(Store &store,QVBoxLayout *outer) {
         setObjectName("documentEditor"); resize(1160,900); setMinimumSize(720,500);
         auto *tools=new QHBoxLayout;
         if(value.source!="SIGHT.TPS") {
             auto *fill=new QPushButton("Use shipment details…"); fill->setObjectName("useShipmentDetails"); fill->setAutoDefault(false); tools->addWidget(fill);
             connect(fill,&QPushButton::clicked,this,[this,&store] { try { fillFromShipment(store); } catch(const std::exception &e) { error(this,e); } });
+        }
+        if(value.source=="DODR.TPS" && value.values["NATIVE:COMPANY_PROFILE"].toObject()["logo_png"].toString().isEmpty()) {
+            auto *logo=new QPushButton("Add company logo…"); logo->setObjectName("addCompanyLogo"); logo->setAutoDefault(false); tools->addWidget(logo);
+            logo->setToolTip("Prints the company logo on this dock receipt. Upload it once; new dock receipts then include it.");
+            auto *added=new QLabel("Company logo added. Save to keep it on this document."); added->setObjectName("companyLogoAdded"); added->hide(); tools->addWidget(added);
+            connect(logo,&QPushButton::clicked,this,[this,&store,logo,added] { try { if(addCompanyLogo(store)) { logo->hide(); added->show(); } } catch(const std::exception &e) { error(this,e); } });
         }
         if(value.source=="AWB.TPS") {
             auto *dimensions=new QPushButton("Dimensions / weight…"); dimensions->setObjectName("editDimensions"); dimensions->setAutoDefault(false); tools->addWidget(dimensions);
