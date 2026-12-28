@@ -136,7 +136,8 @@ bool choosePrintRegistration(QWidget *parent,bool awb,Options &profile) {
     savePrintPreferences(awb,x->value(),y->value(),sx->value(),sy->value()); return true;
 }
 
-void previewShippingDocument(Store &store,const Record &record,QWidget *parent,const AirWaybillPrintOptions &options={},bool vics=false,const OceanBillPrintOptions &oceanOptions=oceanPrintProfile,bool pending=false) {
+void previewShippingDocument(Store &store,const Record &record,QWidget *parent,const AirWaybillPrintOptions &options={},bool vics=false,const OceanBillPrintOptions &oceanOptions=oceanPrintProfile,bool pending=false,const QList<Record> *pendingCargo=nullptr) {
+    const auto cargoLines=[&] { return pendingCargo ? *pendingCargo : store.cargoLines(record); };
     QByteArray bytes; QString name,heading;
     const auto prefix = editableFields(record.source).first().first.section(':',0,0) + ':';
     const auto sequence = valueText(record.values.value(prefix + "ID_SEQUENCE"));
@@ -155,12 +156,12 @@ void previewShippingDocument(Store &store,const Record &record,QWidget *parent,c
     if (!temporary.isValid()) throw std::runtime_error("Could not create a temporary document preview.");
     const auto path = temporary.filePath("preview.pdf");
     if (record.source == "AWB.TPS") exportAirWaybill(record,path,airWaybillContext(store,record),options);
-    else if (record.source == "OBL.TPS") { if(vics) exportVicsBillOfLading(record,path,store.cargoLines(record)); else exportOceanBillOfLading(record,path,store.cargoLines(record),oceanOptions); }
-    else if (record.source=="DODR.TPS") exportDockReceipt(record,path,store.cargoLines(record));
-    else if (record.source=="CERTORGN.TPS") exportCertificateOfOrigin(record,path,store.cargoLines(record),certificateForwarder(store,record));
+    else if (record.source == "OBL.TPS") { if(vics) exportVicsBillOfLading(record,path,cargoLines()); else exportOceanBillOfLading(record,path,cargoLines(),oceanOptions); }
+    else if (record.source=="DODR.TPS") exportDockReceipt(record,path,cargoLines());
+    else if (record.source=="CERTORGN.TPS") exportCertificateOfOrigin(record,path,cargoLines(),certificateForwarder(store,record));
     else if (record.source=="SIGHT.TPS") exportSightDraft(record,path);
     else if (record.source==DangerousGoodsSource) exportDangerousGoods(record,path);
-    else exportSummary(record, path, store.cargoLines(record));
+    else exportSummary(record, path, cargoLines());
     QFile pdf(path);
     if (!pdf.open(QIODevice::ReadOnly)) throw std::runtime_error("Could not read the generated document preview.");
     bytes = pdf.readAll();
@@ -195,8 +196,39 @@ std::optional<Record> prepareShipmentDocument(Store &store,const Record &booking
     return applyCompanyProfile(target,store.companyProfile());
 }
 
+QString marineCounterpart(const QString &source) { return source=="OBL.TPS" ? "DODR.TPS" : source=="DODR.TPS" ? "OBL.TPS" : QString(); }
+QString marineCounterpartAction(const QString &source) { return source=="OBL.TPS" ? "Create dock receipt…" : "Create bill of lading…"; }
+// Starts a dock receipt from a saved bill of lading, or the reverse.
+Record prepareMarineCounterpart(Store &store,const Record &booking,qint64 documentId) {
+    const auto original=store.record(documentId);
+    for(const auto &link : store.linkedDocuments(booking.id)) if(link.record.id==documentId && link.match==DocumentMatch::AmbiguousReference)
+        throw std::runtime_error("Several shipments share this document's reference. Review the duplicate references before copying it.");
+    const auto target=documentFromBooking(booking,store.blankRecord(marineCounterpart(original.source)));
+    return applyCompanyProfile(marineDocumentFromDocument(original,target),store.companyProfile());
+}
+
 void showCargoDialog(Store &store,const Record &parentRecord,QWidget *parent);
-QWidget *createCargoEditor(Store &store,const Record &parentRecord,QWidget *parent);
+// Cargo rows are edited in place and stay pending until their document is saved.
+class CargoRows : public QWidget {
+public:
+    using QWidget::QWidget;
+    virtual QList<Record> lines()=0;        // Every row, for previews and new documents.
+    virtual QList<Record> changedLines()=0; // New and edited rows only.
+};
+CargoRows *createCargoEditor(Store &store,const Record &parentRecord,QWidget *parent);
+
+// macOS buttons do not take keyboard focus, so clicking Save would otherwise
+// leave the text of a cell that is still open out of the saved record.
+void finishCellEdit(QWidget *root) {
+    auto *focus=root->window()->focusWidget(); if(!focus) return;
+    for(auto *table : root->findChildren<QTableWidget *>()) {
+        if(!table->viewport()->isAncestorOf(focus)) continue;
+        auto *editor=focus; while(editor->parentWidget()!=table->viewport()) editor=editor->parentWidget();
+        if(qobject_cast<QComboBox *>(editor)) return; // A permanent cell control, not an open edit.
+        auto *delegate=table->itemDelegateForIndex(table->currentIndex());
+        emit delegate->commitData(editor); emit delegate->closeEditor(editor); return;
+    }
+}
 
 QString editorText(QString text,bool fixedLineArray) {
     // Fixed-size imported arrays reserve empty lines after the actual text.
@@ -208,7 +240,8 @@ QString editorText(QString text,bool fixedLineArray) {
 class RecordEditor final : public QDialog {
 public:
     Record value;
-    explicit RecordEditor(Store &store, Record record, QWidget *parent = nullptr) : QDialog(parent), value(std::move(record)), openedValues(value.values) {
+    // A draft row is returned to the caller in value; it is not saved here.
+    explicit RecordEditor(Store &store, Record record, QWidget *parent = nullptr, bool draft = false) : QDialog(parent), value(std::move(record)), openedValues(value.values) {
         setWindowTitle((value.id ? "Edit " : "New ") + QString(value.source == "AWB.TPS" ? "air waybill" : value.source==DangerousGoodsSource ? "dangerous goods declaration" : value.source=="BOOKING.TPS" ? "shipment" : value.source=="OBL.TPS" ? "ocean bill of lading" : value.source=="DODR.TPS" ? "dock receipt" : value.source=="CONTACTS.TPS" ? "contact" : value.source=="CUSTOMER.TPS" ? "customer" : value.source=="CERTORGN.TPS" ? "certificate of origin" : value.source=="PLIST.TPS" ? "packing list" : value.source=="SIGHT.TPS" ? "sight draft" : "record")); resize(820, 760);
         auto *layout = new QVBoxLayout(this);
         const bool document=QStringList{"AWB.TPS","OBL.TPS","DODR.TPS","CERTORGN.TPS","PLIST.TPS","SIGHT.TPS"}.contains(value.source);
@@ -342,7 +375,7 @@ public:
         saveError->hide(); layout->addWidget(saveError);
         auto *buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel);
         buttons->button(QDialogButtonBox::Save)->setProperty("primary",true);
-        buttons->button(QDialogButtonBox::Save)->setText(value.source=="BOOKING.TPS" ? (value.id ? "Save" : "Add") : "Save");
+        buttons->button(QDialogButtonBox::Save)->setText(draft ? "Apply" : value.source=="BOOKING.TPS" ? (value.id ? "Save" : "Add") : "Save");
         if(document) {
             QComboBox *mode=nullptr;
             if(value.source=="AWB.TPS" || value.source=="OBL.TPS") {
@@ -371,20 +404,26 @@ public:
                         if(ocean.textOnly) { if(!choosePrintRegistration(this,false,oceanPrintProfile)) return; ocean=oceanPrintProfile; }
                     }
                     saveError->hide();
-                    previewShippingDocument(store,candidate,this,awb,false,ocean,!candidate.id || candidate.values!=openedValues);
+                    if(cargo) {
+                        const auto lines=cargo->lines();
+                        previewShippingDocument(store,candidate,this,awb,false,ocean,!candidate.id || candidate.values!=openedValues || !cargo->changedLines().isEmpty(),&lines);
+                    } else previewShippingDocument(store,candidate,this,awb,false,ocean,!candidate.id || candidate.values!=openedValues);
                 } catch(const std::exception &e) { value=original; saveError->setText(QString::fromUtf8(e.what())); saveError->show(); }
             });
         }
         layout->addWidget(buttons);
         connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
-        connect(buttons, &QDialogButtonBox::accepted, this, [this, &store] {
+        connect(buttons, &QDialogButtonBox::accepted, this, [this, &store, draft] {
             try {
-                readEditors(); value = store.record(store.save(value)); accept();
+                readEditors();
+                if(!draft) value=store.record(cargo ? store.saveDocument(value,value.id ? cargo->changedLines() : cargo->lines()) : store.save(value));
+                accept();
             } catch (const std::exception &e) { saveError->setText(QString::fromUtf8(e.what())); saveError->show(); }
         });
     }
 private:
     QJsonObject openedValues;
+    CargoRows *cargo=nullptr;
     QMap<QString, QWidget *> editors;
     QMap<QString, QJsonObject> definitions;
     QWidget *unitControl(const QString &group,const QString &metricKey,const QString &imperialKey) {
@@ -514,6 +553,24 @@ private:
             }
         }
     }
+    // Documents copy the saved shipment, so offer to save pending edits first.
+    bool savePendingShipment(Store &store) {
+        const auto original=value;
+        Record candidate;
+        try { readEditors(); candidate=value; } catch(...) { value=original; throw; }
+        value=original;
+        const auto persisted=store.record(value.id);
+        if(persisted.version!=value.version) throw std::runtime_error("This shipment changed. Reopen it before adding a document.");
+        if(candidate.values!=persisted.values) {
+            QMessageBox confirm(QMessageBox::Question,"Save shipment changes","Save shipment changes before adding a document?",QMessageBox::Save|QMessageBox::Cancel,this);
+            confirm.setObjectName("saveShipmentForDocument"); confirm.setInformativeText("The document will use the saved shipment details. These changes stay saved when you close this editor.");
+            if(confirm.exec()!=QMessageBox::Save) return false;
+            value=store.record(store.save(candidate));
+            saveError->clear(); saveError->hide();
+        }
+        if(store.record(value.id).version!=value.version) throw std::runtime_error("This shipment changed. Reopen it before adding a document.");
+        return true;
+    }
     void buildShipmentDocuments(Store &store,QVBoxLayout *outer) {
         auto *row=new QHBoxLayout; row->addWidget(new QLabel("Documents")); outer->addLayout(row);
         auto *type=new QComboBox; type->setObjectName("editorDocumentType");
@@ -523,9 +580,14 @@ private:
         row->addWidget(type); row->addWidget(saved,1);
         auto *add=new QPushButton("Add"); add->setObjectName("editorDocumentAdd"); auto *edit=new QPushButton("Edit"); edit->setObjectName("editorDocumentEdit"); auto *view=new QPushButton("View"); view->setObjectName("editorDocumentView");
         auto *remove=new QPushButton("Delete"); remove->setObjectName("editorDocumentDelete");
-        for(auto *button : {add,edit,view,remove}) row->addWidget(button);
+        auto *convert=new QPushButton; convert->setObjectName("editorDocumentConvert"); convert->hide();
+        for(auto *button : {add,edit,view,convert,remove}) row->addWidget(button);
         if(!value.id) { auto *hint=new QLabel("Save the new shipment before adding documents."); hint->setWordWrap(true); outer->addWidget(hint); }
-        const auto refresh=[this,&store,type,saved,add,edit,view,remove](qint64 selected=0) {
+        const auto convertState=[type,saved,convert] {
+            const auto source=type->currentData().toString(); convert->setVisible(!marineCounterpart(source).isEmpty());
+            convert->setText(marineCounterpartAction(source)); convert->setEnabled(saved->currentData().toLongLong());
+        };
+        const auto refresh=[this,&store,type,saved,add,edit,view,remove,convertState](qint64 selected=0) {
             QSignalBlocker block(saved); saved->clear();
             if(value.id) for(const auto &link : store.linkedDocuments(value.id)) if(link.record.source==type->currentData().toString()) {
                 const auto &record=link.record; const auto pp=editableFields(record.source).first().first.section(':',0,0)+':';
@@ -537,30 +599,24 @@ private:
             if(saved->findData(selected)>=0) saved->setCurrentIndex(saved->findData(selected));
             if(!saved->count()) saved->addItem("No saved document",QVariant::fromValue<qint64>(0));
             add->setEnabled(value.id && store.sources().contains(type->currentData().toString()));
-            edit->setEnabled(saved->currentData().toLongLong()); view->setEnabled(saved->currentData().toLongLong()); remove->setEnabled(saved->currentData().toLongLong());
+            edit->setEnabled(saved->currentData().toLongLong()); view->setEnabled(saved->currentData().toLongLong()); remove->setEnabled(saved->currentData().toLongLong()); convertState();
         };
         connect(type,&QComboBox::currentIndexChanged,this,[this,refresh] { try { refresh(); } catch(const std::exception &e) { error(this,e); } });
-        connect(saved,&QComboBox::currentIndexChanged,this,[saved,edit,view,remove] { edit->setEnabled(saved->currentData().toLongLong()); view->setEnabled(saved->currentData().toLongLong()); remove->setEnabled(saved->currentData().toLongLong()); });
+        connect(saved,&QComboBox::currentIndexChanged,this,[saved,edit,view,remove,convertState] { convertState(); edit->setEnabled(saved->currentData().toLongLong()); view->setEnabled(saved->currentData().toLongLong()); remove->setEnabled(saved->currentData().toLongLong()); });
         connect(add,&QPushButton::clicked,this,[this,&store,type,refresh] {
             try {
-                const auto original=value;
-                Record candidate;
-                try { readEditors(); candidate=value; } catch(...) { value=original; throw; }
-                value=original;
-                const auto persisted=store.record(value.id);
-                if(persisted.version!=value.version) throw std::runtime_error("This shipment changed. Reopen it before adding a document.");
-                if(candidate.values!=persisted.values) {
-                    QMessageBox confirm(QMessageBox::Question,"Save shipment changes","Save shipment changes before adding a document?",QMessageBox::Save|QMessageBox::Cancel,this);
-                    confirm.setObjectName("saveShipmentForDocument"); confirm.setInformativeText("The document will use the saved shipment details. These changes stay saved when you close this editor.");
-                    if(confirm.exec()!=QMessageBox::Save) return;
-                    value=store.record(store.save(candidate));
-                    saveError->clear(); saveError->hide();
-                }
-                const auto current=store.record(value.id);
-                if(current.version!=value.version) throw std::runtime_error("This shipment changed. Reopen it before adding a document.");
-                const auto target=prepareShipmentDocument(store,current,type->currentData().toString(),this); if(!target) return;
+                if(!savePendingShipment(store)) return;
+                const auto target=prepareShipmentDocument(store,store.record(value.id),type->currentData().toString(),this); if(!target) return;
                 RecordEditor editor(store,*target,this);
                 if(editor.exec()==QDialog::Accepted) refresh(editor.value.id);
+            } catch(const std::exception &e) { error(this,e); }
+        });
+        connect(convert,&QPushButton::clicked,this,[this,&store,type,saved] {
+            try {
+                const auto document=saved->currentData().toLongLong(); if(!document || !savePendingShipment(store)) return;
+                RecordEditor editor(store,prepareMarineCounterpart(store,store.record(value.id),document),this);
+                if(editor.exec()!=QDialog::Accepted) return;
+                type->setCurrentIndex(type->findData(editor.value.source)); saved->setCurrentIndex(saved->findData(editor.value.id));
             } catch(const std::exception &e) { error(this,e); }
         });
         connect(remove,&QPushButton::clicked,this,[this,&store,saved,refresh] {
@@ -669,7 +725,14 @@ private:
                 g->removeWidget(choose); g->addWidget(choose,2,2,1,2,Qt::AlignRight);
             }
         }
-        section("Additional parties",{{"NOTIFY_ARRAY","Notify party"},{"NATIVE:FORWARDER_ADDRESS","Forwarding agent / references"}},2,true);
+        if(editors.contains("NATIVE:FORWARDER_ADDRESS")) {
+            // Same arrangement as the printed form: export references above the forwarding agent.
+            auto *box=new QGroupBox("Additional parties / references"); box->setObjectName("additionalParties"); auto *g=grid(box); layout->addWidget(box);
+            field(g,0,0,"NOTIFY_ARRAY","Notify party",true); field(g,0,1,"REFERENCE_ARRAY","Export references",true);
+            field(g,1,0,"ROUTING_ARRAY","Also notify / domestic routing",true); field(g,1,1,"NATIVE:FORWARDER_ADDRESS","Forwarding agent / references",true);
+            auto *choose=new QPushButton("Choose from address book…"); choose->setObjectName("chooseFORWARDER"); choose->setAutoDefault(false); g->addWidget(choose,2,1,Qt::AlignRight); order<<choose;
+            connect(choose,&QPushButton::clicked,this,[this,&store] { try { chooseCustomer(store,"FORWARDER"); } catch(const std::exception &e) { error(this,e); } });
+        } else section("Additional parties",{{"NOTIFY_ARRAY","Notify party"}},2,true);
         if(value.source=="AWB.TPS") {
             section("Agent / contact",{{"AWB_ACCOUNTING_INFO","Agent accounting / contact information"}},1,true);
             section("Routing",{{"AIRPORT_OF_ORIGIN","Origin airport"},{"AIRPORT_OF_DESTINATION","Destination airport"},
@@ -691,12 +754,12 @@ private:
             section("Cargo amounts",{{"PCS","Packages"},{"KGS","Weight (kg)"},{"LBS","Weight (lb)"},{"CBM","Volume (m³)"},
                 {"TOTAL_KGS","Total weight (kg)"},{"TOTAL_LBS","Total weight (lb)"},{"TOTAL_CBM","Total volume (m³)"}},4,true);
             if(!cargoSource(value.source).first.isEmpty()) {
-                auto *cargo=new QGroupBox("Cargo / document notes"); cargo->setObjectName("documentCargoSection");
-                auto *cargoLayout=new QVBoxLayout(cargo); cargoLayout->setContentsMargins(12,17,12,12);
-                auto *editor=createCargoEditor(store,value,cargo); editor->setMinimumHeight(300); cargoLayout->addWidget(editor); layout->addWidget(cargo);
-                order<<editor->findChild<QTableWidget *>("cargoTable");
+                auto *box=new QGroupBox("Cargo / document notes"); box->setObjectName("documentCargoSection");
+                auto *cargoLayout=new QVBoxLayout(box); cargoLayout->setContentsMargins(12,17,12,12);
+                cargo=createCargoEditor(store,value,box); cargo->setMinimumHeight(300); cargoLayout->addWidget(cargo); layout->addWidget(box);
+                order<<cargo->findChild<QTableWidget *>("cargoTable");
             }
-            section("References / onward routing",{{"REFERENCE_ARRAY","Export references"},{"ROUTING_ARRAY","Also notify / domestic routing"},{"ONWARD_ARRAY","Onward inland routing"},{"ON_NAME","Onward inland routing"}},2,true);
+            section("Onward routing",{{"ONWARD_ARRAY","Onward inland routing"},{"ON_NAME","Onward inland routing"}},2,true);
             section("Delivery addresses",{{"TO_NAME","Deliver to / document recipient"},{"PD_NAME","Delivery location"}},2,true);
             section("Instructions / notes",{{"BL_INSTRUCTIONS","Instructions"},{"NOTES","Notes"},{"INSTRUCTIONS_COMMENTS","Routing / delivery instructions"},{"HBL_RATING_NOTES","Freight / charge notes"}},2,true);
             section("Dates / issue",{{"DATE","Document date"},{"DO_DATE","Document date"},{"CUTOFF","Cutoff date"},{"SAILING","Sailing date"},
@@ -915,6 +978,7 @@ private:
         const auto city = (valueText(customer.values["CUS:CITY_STATE"]) + ' ' + valueText(customer.values["CUS:ZIP"])).trimmed();
         if (!city.isEmpty()) address << city;
         const auto country = valueText(customer.values["CUS:COUNTRY"]).trimmed(); if (!country.isEmpty()) address << country;
+        if(role=="FORWARDER") { setText("NATIVE:FORWARDER_ADDRESS",address.join('\n')); return; } // Free text; no customer number is stored.
         const auto arrayKey = prefix + role + "_ARRAY";
         const int lineCount = definitions.value(arrayKey).value("elements").toInt();
         if (lineCount && address.size() > lineCount) {
@@ -926,6 +990,7 @@ private:
         value.values[prefix + role + "_NUMBER"] = customer.values["CUS:NUMBER"];
     }
     void readEditors() {
+        finishCellEdit(this);
         if(dgRows) {
             QJsonArray rows;
             for(int row=0;row<dgRows->rowCount();++row) {
@@ -988,89 +1053,218 @@ bool blankCargoLine(const Record &line,const QString &prefix) {
     return true;
 }
 
-class CargoEditor final : public QWidget {
+struct CargoColumn { QString suffix,title,unit; bool number; int width; };
+const QList<CargoColumn> CargoColumns{
+    {"PCS","Packages","",true,80},{"DESCRIPTION","Description / notes","",false,0},{"MARKS_NUMBERS","Marks / numbers","",false,130},
+    {"WEIGHT_KGS","Weight (kg)","weight",true,85},{"WEIGHT_LBS","Weight (lb)","weight",true,85},
+    {"MEASURE_CBM","Volume (m³)","volume",true,90},{"MEASURE_CFT","Volume (ft³)","volume",true,90},
+    {"QTY","Quantity","",true,75},{"UNIT","Unit","",false,65}};
+
+class CargoDelegate final : public QStyledItemDelegate {
 public:
-    CargoEditor(Store &data,const Record &document,QWidget *parent) : QWidget(parent),store(data),parentDocument(document),prefix(cargoSource(document.source).second) {
+    using QStyledItemDelegate::QStyledItemDelegate;
+    QWidget *createEditor(QWidget *parent,const QStyleOptionViewItem &option,const QModelIndex &index) const override {
+        if(index.column()==1 || index.column()==2) { auto *text=new QPlainTextEdit(parent); text->setTabChangesFocus(true); return text; }
+        return QStyledItemDelegate::createEditor(parent,option,index);
+    }
+    void setEditorData(QWidget *editor,const QModelIndex &index) const override {
+        if(auto *text=qobject_cast<QPlainTextEdit *>(editor)) { text->setPlainText(index.data(Qt::EditRole).toString()); text->selectAll(); }
+        else QStyledItemDelegate::setEditorData(editor,index);
+    }
+    void setModelData(QWidget *editor,QAbstractItemModel *model,const QModelIndex &index) const override {
+        if(auto *text=qobject_cast<QPlainTextEdit *>(editor)) model->setData(index,text->toPlainText(),Qt::EditRole);
+        else QStyledItemDelegate::setModelData(editor,model,index);
+    }
+    void updateEditorGeometry(QWidget *editor,const QStyleOptionViewItem &option,const QModelIndex &index) const override {
+        QStyledItemDelegate::updateEditorGeometry(editor,option,index);
+        if(!qobject_cast<QPlainTextEdit *>(editor)) return;
+        auto area=option.rect; area.setHeight(std::max(area.height(),64));
+        if(const auto *view=editor->parentWidget(); view && area.bottom()>view->height()) area.moveBottom(std::max(area.height(),view->height())-1);
+        editor->setGeometry(area);
+    }
+};
+
+class CargoTable final : public QTableWidget {
+public:
+    using QTableWidget::QTableWidget;
+protected:
+    void keyPressEvent(QKeyEvent *event) override {
+        // Enter opens the current cell instead of pressing the dialog's Save button.
+        if(state()!=EditingState && (event->key()==Qt::Key_Return || event->key()==Qt::Key_Enter)) {
+            if(currentIndex().isValid()) edit(currentIndex());
+            event->accept(); return;
+        }
+        QTableWidget::keyPressEvent(event);
+    }
+};
+
+class CargoEditor final : public CargoRows {
+public:
+    CargoEditor(Store &data,const Record &document,QWidget *parent) : CargoRows(parent),store(data),parentDocument(document),prefix(cargoSource(document.source).second) {
         setObjectName("cargoEditor");
+        for(const auto &item : store.schema(cargoSource(document.source).first).value("fields").toArray()) {
+            const auto field=item.toObject(); types[field["name"].toString()]=field["type"].toInt();
+        }
+        for(const auto &line : store.cargoLines(parentDocument)) rows<<Row{line,line.values,false};
         auto *layout=new QVBoxLayout(this); layout->setContentsMargins(0,0,0,0);
-        auto *note=new QLabel(parentDocument.id ? "Goods and document notes, in their saved order. Each row is saved separately." : "Save this document before adding or editing cargo."); note->setWordWrap(true); layout->addWidget(note);
+        auto *note=new QLabel("Click a cell to edit it. Tab moves to the next cell. All rows are saved with Save."); note->setWordWrap(true); layout->addWidget(note);
         auto *filters=new QHBoxLayout; summary=new QLabel; summary->setObjectName("cargoSummary"); filters->addWidget(summary); filters->addStretch();
         showBlank=new QCheckBox("Show blank rows"); showBlank->setObjectName("showBlankCargoRows"); filters->addWidget(showBlank);
-        add=new QPushButton("Add"); add->setObjectName("cargoAdd"); add->setEnabled(parentDocument.id); filters->addWidget(add);
-        editLine=new QPushButton("Edit"); editLine->setObjectName("cargoEdit"); filters->addWidget(editLine); layout->addLayout(filters);
-        table=new QTableWidget(0,6); table->setObjectName("cargoTable"); table->setHorizontalHeaderLabels({"Packages","Description / notes","Marks / numbers","Weight","Volume","Quantity"});
-        table->setSelectionBehavior(QAbstractItemView::SelectRows); table->setSelectionMode(QAbstractItemView::SingleSelection); table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+        auto *add=new QPushButton("Add row"); add->setObjectName("cargoAdd"); add->setAutoDefault(false); filters->addWidget(add);
+        details=new QPushButton("Row details…"); details->setObjectName("cargoEdit"); details->setAutoDefault(false);
+        details->setToolTip("Every field of the selected row, including unit conversion and truck freight fields."); filters->addWidget(details); layout->addLayout(filters);
+        table=new CargoTable(0,CargoColumns.size()); table->setObjectName("cargoTable");
+        QStringList titles; for(const auto &column : CargoColumns) titles<<column.title; table->setHorizontalHeaderLabels(titles);
+        table->setItemDelegate(new CargoDelegate(table));
+        table->setSelectionBehavior(QAbstractItemView::SelectRows); table->setSelectionMode(QAbstractItemView::SingleSelection);
+        table->setEditTriggers(QAbstractItemView::SelectedClicked|QAbstractItemView::DoubleClicked|QAbstractItemView::EditKeyPressed|QAbstractItemView::AnyKeyPressed);
         table->setWordWrap(true); table->setAlternatingRowColors(true); table->setSortingEnabled(false); table->verticalHeader()->hide();
         table->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive); table->horizontalHeader()->setSectionResizeMode(1,QHeaderView::Stretch);
-        for(const auto &[column,width] : QList<QPair<int,int>>{{0,85},{2,135},{3,105},{4,105},{5,100}}) table->setColumnWidth(column,width);
+        for(int column=0;column<CargoColumns.size();++column) if(CargoColumns[column].width) table->setColumnWidth(column,CargoColumns[column].width);
         layout->addWidget(table,1);
-        connect(showBlank,&QCheckBox::toggled,this,[this] { try { refreshLines(); } catch(const std::exception &e) { error(this,e); } });
-        connect(table,&QTableWidget::itemSelectionChanged,this,[this] { editLine->setEnabled(parentDocument.id && selected()); });
-        connect(add,&QPushButton::clicked,this,[this] { edit(true); });
-        connect(editLine,&QPushButton::clicked,this,[this] { edit(false); });
-        connect(table,&QTableWidget::cellDoubleClicked,this,[this] { edit(false); });
+        message=new QLabel; message->setObjectName("cargoMessage"); message->setTextFormat(Qt::PlainText); message->setWordWrap(true); message->hide(); layout->addWidget(message);
+        connect(showBlank,&QCheckBox::toggled,this,[this] { finishCellEdit(this); refreshLines(selected()); });
+        connect(table,&QTableWidget::itemSelectionChanged,this,[this] { details->setEnabled(selected()>=0); });
+        connect(table,&QTableWidget::cellClicked,this,[this](int row,int column) { table->editItem(table->item(row,column)); });
+        connect(table,&QTableWidget::itemChanged,this,[this](QTableWidgetItem *item) { changed(item); });
+        connect(add,&QPushButton::clicked,this,[this] {
+            try {
+                finishCellEdit(this);
+                rows<<Row{store.blankCargo(parentDocument),{},true}; refreshLines(rows.size()-1);
+                table->setCurrentCell(table->currentRow(),0); table->scrollToItem(table->currentItem()); table->editItem(table->currentItem());
+            } catch(const std::exception &e) { error(this,e); }
+        });
+        connect(details,&QPushButton::clicked,this,[this] { editDetails(); });
         connect(table->horizontalHeader(),&QHeaderView::sectionResized,this,[this] { table->resizeRowsToContents(); });
-        refreshLines();
+        refreshLines(-1);
+    }
+    QList<Record> lines() override {
+        finishCellEdit(this); QList<Record> out;
+        for(const auto &row : rows) if(!row.added || !blankCargoLine(row.record,prefix)) out<<row.record;
+        return out;
+    }
+    QList<Record> changedLines() override {
+        finishCellEdit(this); QList<Record> out;
+        for(const auto &row : rows) if(row.added ? !blankCargoLine(row.record,prefix) : row.record.values!=row.opened) out<<row.record;
+        return out;
     }
 private:
+    struct Row { Record record; QJsonObject opened; bool added; };
     Store &store;
     Record parentDocument;
     QString prefix;
-    QTableWidget *table;
-    QLabel *summary;
+    QMap<QString,int> types;
+    QList<Row> rows;
+    CargoTable *table;
+    QLabel *summary,*message;
     QCheckBox *showBlank;
-    QPushButton *add,*editLine;
-    qint64 selected() const {
+    QPushButton *details;
+    int selected() const {
         const auto *item=table->currentRow()<0 ? nullptr : table->item(table->currentRow(),0);
-        return item ? item->data(Qt::UserRole).toLongLong() : 0;
+        return item && !table->selectedItems().isEmpty() ? item->data(Qt::UserRole+1).toInt() : -1;
     }
-    void refreshLines(qint64 preferred=0) {
-        const auto selectedId=preferred ? preferred : selected();
-        const QSignalBlocker guard(table); table->setRowCount(0);
-        int blankCount=0; bool hasQuantity=false;
-        for(const auto &line : store.cargoLines(parentDocument)) {
-            const bool blank=blankCargoLine(line,prefix); if(blank) ++blankCount;
-            if(blank && !showBlank->isChecked()) continue;
-            const auto text=[&](const QString &suffix) { return valueText(line.values[prefix+suffix]).trimmed(); };
-            const auto measure=[&](const QString &suffix,const QString &unit) {
-                const auto value=text(suffix); bool number=false; const auto amount=value.toDouble(&number);
-                return value.isEmpty() || (number && amount==0) ? QString() : weightText(value)+unit;
-            };
-            const auto weight=QStringList{measure("WEIGHT_KGS"," kg"),measure("WEIGHT_LBS"," lb")}.filter(QRegularExpression("\\S")).join('\n');
-            const auto volume=QStringList{measure("MEASURE_CBM"," m³"),measure("MEASURE_CFT"," ft³")}.filter(QRegularExpression("\\S")).join('\n');
-            const auto quantity=QStringList{measure("QTY",{}),text("UNIT")}.filter(QRegularExpression("\\S")).join(' '); hasQuantity|=!quantity.isEmpty();
-            const int row=table->rowCount(); table->insertRow(row);
-            QString description=text("DESCRIPTION");
-            if(blank) description="(Blank row)";
-            else if(description.isEmpty() && text("PCS").isEmpty() && text("MARKS_NUMBERS").isEmpty() && weight.isEmpty() && volume.isEmpty() && quantity.isEmpty()) description="(Additional saved details)";
-            const QStringList cells{blank ? QString() : weightText(text("PCS")),description,text("MARKS_NUMBERS"),weight,volume,quantity};
-            for(int col=0;col<cells.size();++col) { auto *item=new QTableWidgetItem(cells[col]); item->setToolTip(cells[col]); item->setData(Qt::UserRole,line.id); item->setTextAlignment(Qt::AlignLeft|Qt::AlignTop); table->setItem(row,col,item); }
-            if(selectedId && line.id==selectedId) table->selectRow(row);
+    QString display(const Record &line,const CargoColumn &column) const {
+        const auto text=valueText(line.values.value(prefix+column.suffix)); if(!column.number) return text;
+        bool number=false; const auto amount=text.toDouble(&number);
+        return text.trimmed().isEmpty() || (number && amount==0) ? QString() : weightText(text);
+    }
+    void showRow(int tableRow) {
+        const QSignalBlocker guard(table); const int index=table->item(tableRow,0)->data(Qt::UserRole+1).toInt();
+        for(int column=0;column<CargoColumns.size();++column) {
+            const auto text=display(rows[index].record,CargoColumns[column]);
+            table->item(tableRow,column)->setText(text); table->item(tableRow,column)->setToolTip(text);
         }
-        table->setColumnHidden(5,!hasQuantity); table->resizeRowsToContents();
-        summary->setText(QString("%1 document lines").arg(table->rowCount())+(blankCount ? (showBlank->isChecked() ? QString(" · %1 blank").arg(blankCount) : QString(" · %1 blank rows hidden").arg(blankCount)) : QString()));
-        showBlank->setVisible(blankCount>0); editLine->setEnabled(parentDocument.id && selected());
+        table->resizeRowToContents(tableRow);
     }
-    void edit(bool create) {
-        try {
-            if(!parentDocument.id || (!create && !selected())) return;
-            RecordEditor editor(store,create ? store.blankCargo(parentDocument) : store.record(selected()),this);
-            if(editor.exec()==QDialog::Accepted) {
-                if(blankCargoLine(editor.value,prefix)) { const QSignalBlocker block(showBlank); showBlank->setChecked(true); }
-                refreshLines(editor.value.id);
+    void refreshLines(int preferred) {
+        {
+            const QSignalBlocker guard(table); table->setRowCount(0); int blankCount=0;
+            bool quantity=false,unit=false;
+            for(int index=0;index<rows.size();++index) {
+                const auto &line=rows[index].record; const bool blank=!rows[index].added && blankCargoLine(line,prefix); if(blank) ++blankCount;
+                if(blank && !showBlank->isChecked()) continue;
+                quantity|=!display(line,CargoColumns[7]).isEmpty(); unit|=!display(line,CargoColumns[8]).trimmed().isEmpty();
+                const int row=table->rowCount(); table->insertRow(row);
+                for(int column=0;column<CargoColumns.size();++column) {
+                    auto *item=new QTableWidgetItem; item->setData(Qt::UserRole,line.id); item->setData(Qt::UserRole+1,index);
+                    item->setTextAlignment((CargoColumns[column].number ? Qt::AlignRight : Qt::AlignLeft)|Qt::AlignTop);
+                    if(!line.values.contains(prefix+CargoColumns[column].suffix)) item->setFlags(item->flags() & ~Qt::ItemIsEditable);
+                    table->setItem(row,column,item);
+                }
+                showRow(row); if(index==preferred) table->selectRow(row);
             }
+            table->setColumnHidden(7,!quantity); table->setColumnHidden(8,!unit && !quantity); table->resizeRowsToContents();
+            summary->setText(QString("%1 document lines").arg(table->rowCount())+(blankCount ? (showBlank->isChecked() ? QString(" · %1 blank").arg(blankCount) : QString(" · %1 blank rows hidden").arg(blankCount)) : QString()));
+            showBlank->setVisible(blankCount>0);
+        }
+        details->setEnabled(selected()>=0);
+    }
+    void say(const QString &text) { message->setText(text); message->setVisible(!text.isEmpty()); }
+    // True when the calculated side already matches, allowing for whole-number rounding.
+    static bool matches(const QString &from,const QString &to,const QString &rule,int decimals) {
+        const auto expected=quantityConversion(from,rule,decimals).toDouble(),stored=to.toDouble();
+        return qAbs(expected-stored)<=std::min(.5,std::max(.01,expected*.005));
+    }
+    void changed(QTableWidgetItem *item) {
+        const auto &column=CargoColumns[item->column()]; auto &line=rows[item->data(Qt::UserRole+1).toInt()].record;
+        const int tableRow=item->row(); auto text=item->text();
+        if(text==display(line,column)) return; // Opening a cell never normalizes the stored value.
+        const auto key=prefix+column.suffix;
+        if(column.number) {
+            text=text.trimmed(); if(text.isEmpty()) text="0";
+            const int type=types.value(key); const bool whole=type>=1 && type<=7 && type!=4;
+            if(!QRegularExpression(whole ? "^[0-9]+$" : "^[0-9]+(?:\\.[0-9]+)?$").match(text).hasMatch()) {
+                say(column.title+": \""+text+"\" is not a "+(whole ? "whole number" : "number")+". Use digits without commas or units. The previous value was kept."); showRow(tableRow); return;
+            }
+        }
+        QString note;
+        if(column.unit.isEmpty()) line.values[key]=text;
+        else {
+            const bool weight=column.unit=="weight",metric=column.suffix==(weight ? "WEIGHT_KGS" : "MEASURE_CBM"); const int decimals=weight ? 2 : 3;
+            const auto otherKey=prefix+(weight ? (metric ? "WEIGHT_LBS" : "WEIGHT_KGS") : (metric ? "MEASURE_CFT" : "MEASURE_CBM"));
+            const QString rule=weight ? (metric ? "kg_to_lb" : "lb_to_kg") : (metric ? "cbm_to_cft" : "cft_to_cbm");
+            auto rules=line.values.value("NATIVE:UNIT_RULES").toObject(); const auto current=rules[column.unit].toString();
+            const auto before=valueText(line.values.value(key)),other=valueText(line.values.value(otherKey));
+            try {
+                // An edited result stays as typed. Otherwise fill an empty partner, or keep
+                // following one that already agreed; unrelated stored pairs are not guessed.
+                const bool editedResult=!current.isEmpty() && current!="manual" && current!=rule;
+                const bool follow=current==rule || (current.isEmpty() && line.values.contains(otherKey) && (other.toDouble()==0 || matches(before,other,rule,decimals)));
+                if(follow) { line.values[otherKey]=quantityConversion(text,rule,decimals); rules[column.unit]=rule; }
+                else {
+                    if(editedResult) rules[column.unit]="manual";
+                    if(other.toDouble()!=0) note=QString(weight ? (metric ? "Weight in lb" : "Weight in kg") : (metric ? "Volume in ft³" : "Volume in m³"))+" was left as entered. Check it, or choose a calculation in Row details.";
+                }
+                line.values[key]=text; if(!rules.isEmpty()) line.values["NATIVE:UNIT_RULES"]=rules;
+            } catch(const std::exception &e) { say(column.title+": "+QString::fromUtf8(e.what())+" The previous value was kept."); showRow(tableRow); return; }
+        }
+        say(note); showRow(tableRow);
+    }
+    void editDetails() {
+        try {
+            finishCellEdit(this); const int index=selected(); if(index<0) return;
+            RecordEditor editor(store,rows[index].record,this,true);
+            if(editor.exec()!=QDialog::Accepted) return;
+            rows[index].record=editor.value;
+            if(blankCargoLine(editor.value,prefix)) { const QSignalBlocker block(showBlank); showBlank->setChecked(true); }
+            say({}); refreshLines(index);
         } catch(const std::exception &e) { error(this,e); }
     }
 };
 
-QWidget *createCargoEditor(Store &store,const Record &parentRecord,QWidget *parent) {
+CargoRows *createCargoEditor(Store &store,const Record &parentRecord,QWidget *parent) {
     return new CargoEditor(store,parentRecord,parent);
 }
 
 void showCargoDialog(Store &store,const Record &parentRecord,QWidget *parent) {
     QDialog dialog(parent); dialog.setObjectName("cargoLinesDialog"); dialog.setWindowTitle("Cargo · "+recordReference(parentRecord)); dialog.resize(1000,550);
-    auto *layout=new QVBoxLayout(&dialog); layout->addWidget(createCargoEditor(store,parentRecord,&dialog),1);
-    auto *buttons=new QDialogButtonBox(QDialogButtonBox::Close); layout->addWidget(buttons);
+    auto *layout=new QVBoxLayout(&dialog); auto *cargo=createCargoEditor(store,parentRecord,&dialog); layout->addWidget(cargo,1);
+    auto *problem=new QLabel; problem->setObjectName("saveError"); problem->setTextFormat(Qt::PlainText); problem->setWordWrap(true); problem->hide(); layout->addWidget(problem);
+    auto *buttons=new QDialogButtonBox(QDialogButtonBox::Save|QDialogButtonBox::Cancel); layout->addWidget(buttons);
+    QObject::connect(buttons,&QDialogButtonBox::accepted,&dialog,[&] {
+        try { store.saveCargo(cargo->changedLines()); dialog.accept(); }
+        catch(const std::exception &e) { problem->setText(QString::fromUtf8(e.what())); problem->show(); }
+    });
     QObject::connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject); dialog.exec();
 }
 
@@ -1308,7 +1502,8 @@ public:
         cargoButton = new QPushButton("Cargo"); cargoButton->setToolTip("Edit this document's packages, goods descriptions, weights and measurements."); historyButton = new QPushButton("History");
         deleteDocumentButton=new QPushButton("Delete"); deleteDocumentButton->setObjectName("deleteDocumentButton");
         preprintedButton=new QPushButton("Dot Matrix"); preprintedButton->setObjectName("preprintedAwbButton");
-        for (auto *button : {newButton, editButton, deleteDocumentButton, cargoButton, exportButton, preprintedButton, historyButton}) actions->addWidget(button);
+        convertButton=new QPushButton; convertButton->setObjectName("convertDocumentButton"); convertButton->setToolTip("Copies the parties, references, routing and every cargo row into a new, independent document.");
+        for (auto *button : {newButton, editButton, convertButton, deleteDocumentButton, cargoButton, exportButton, preprintedButton, historyButton}) actions->addWidget(button);
         actions->addStretch(); panelLayout->addLayout(actions);
         detail = new QTextBrowser; detail->setObjectName("shipmentOverview"); detail->setOpenLinks(false); panelLayout->addWidget(detail,1); split->setSizes({280,460});
         connect(deleteDocumentButton,&QPushButton::clicked,this,[this] {
@@ -1325,6 +1520,7 @@ public:
         connect(editButton, &QPushButton::clicked, this, [this] { edit(false); });
         connect(exportButton, &QPushButton::clicked, this, [this] { previewDocument(); });
         connect(preprintedButton,&QPushButton::clicked,this,[this] { previewPreprinted(); });
+        connect(convertButton,&QPushButton::clicked,this,[this] { convertDocument(); });
         connect(cargoButton, &QPushButton::clicked, this, [this] { showCargo(); });
         connect(historyButton, &QPushButton::clicked, this, [this] { showHistory(); });
         chooseSection(2);
@@ -1414,7 +1610,7 @@ private:
     QLabel *title;
     QPushButton *addShipmentButton, *editShipmentButton, *duplicateShipmentButton, *deleteShipmentButton;
     QPushButton *newButton, *editButton, *exportButton, *cargoButton, *historyButton;
-    QPushButton *preprintedButton, *deleteDocumentButton;
+    QPushButton *preprintedButton, *deleteDocumentButton, *convertButton;
     QAction *vicsAction, *resetColumnsAction;
     void applyColumnOrder() {
         auto *header=table->horizontalHeader(); const QSignalBlocker block(header);
@@ -1512,6 +1708,8 @@ private:
         exportButton->setVisible(section>=2); exportButton->setEnabled(enabled);
         exportButton->setText(section!=4 && source()=="AWB.TPS" ? "Laser AWB" : "Preview");
         deleteDocumentButton->setVisible(documentMode() || section==3); deleteDocumentButton->setEnabled(enabled);
+        convertButton->setVisible(documentMode() && !marineCounterpart(source()).isEmpty()); convertButton->setEnabled(enabled);
+        convertButton->setText(marineCounterpartAction(source()));
         vicsAction->setEnabled(enabled && source()=="OBL.TPS");
         preprintedButton->setVisible(source()=="AWB.TPS"); preprintedButton->setEnabled(enabled);
         if(!enabled) {
@@ -1675,6 +1873,15 @@ private:
             const auto target=prepareShipmentDocument(*store,store->record(bookingSelected()),source(),this); if(!target) return;
             RecordEditor editor(*store,*target,this);
             if(editor.exec()==QDialog::Accepted) { loadShipmentDocuments(editor.value.id); updateDetail(); statusBar()->showMessage("Document saved to this shipment",6000); }
+        });
+    }
+    void convertDocument() {
+        if(!store || !bookingSelected() || !documentMode() || !selected()) return;
+        guarded([&] {
+            RecordEditor editor(*store,prepareMarineCounterpart(*store,store->record(bookingSelected()),selected()),this);
+            if(editor.exec()!=QDialog::Accepted) return;
+            for(int i=0;i<DocumentTypes.size();++i) if(DocumentTypes[i].first==editor.value.source) documentTabs->setCurrentIndex(i+1);
+            loadShipmentDocuments(editor.value.id); updateDetail(); statusBar()->showMessage("Document saved to this shipment",6000);
         });
     }
     void previewPreprinted() {

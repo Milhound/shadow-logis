@@ -23,6 +23,9 @@ for the product overview, installation and build instructions, and
 - Run relevant tests for code changes; use `make test` for the full suite and
   `make check-publication` / `make source` before distributing source. Do not claim
   native platform or printer validation from offscreen tests on another platform.
+- Increase the CMake project version for every version handed to users, and never
+  reuse a number already built elsewhere. Leave the Homebrew formula on the last
+  published release until its replacement exists.
 - Keep build instructions aligned with the Makefile, platform scripts and CI.
   Update the source allowlist when adding or renaming public root files.
 - Application code and original assets use AGPL-3.0-only; preserve third-party
@@ -200,9 +203,22 @@ Available:
     packing lists show an inline Cargo / document notes table with packages,
     descriptions, marks, weights and volume. Blank imported rows are hidden by
     default; Show blank rows reveals them without changing their saved order or
-    contents. Add and Edit save each cargo row separately, independently of the
-    document's Save/Cancel. Save a new document before editing its cargo rows.
-    The shipment workspace's Cargo shortcut opens the same table in a window.
+    contents. Click a cell to edit it in place; Tab moves on and Add row appends.
+    Cargo stays pending until the document's Save, which stores the document and
+    every edited row in one transaction; Cancel discards both. Preview includes
+    pending rows. New documents can edit cargo before their first save, and added
+    rows left empty are not stored. Row details opens every field of one row.
+    Editing kg or lb (m³ or ft³) updates the other when it is empty or already
+    agreed; unrelated stored pairs are left as entered, with a notice.
+    The shipment workspace's Cargo shortcut opens the same table in a window
+    with its own Save/Cancel.
+  - Ocean BOL, dock receipt and certificate editors show Export references above
+    Forwarding agent, as on the printed form. Choose from address book fills the
+    forwarding agent's name and address; it stays free text.
+  - Create dock receipt on an ocean BOL, and Create bill of lading on a dock
+    receipt, copy parties, references, forwarding agent, routing, instructions
+    and every cargo row into a new independent document. Both are on the
+    shipment's document tab and in the shipment editor.
   - Air waybills group parties, routing, cargo, handling and execution details.
     Five cargo rows support pieces, gross weight, kg/lb and chargeable weight.
     The sixth TPS storage slot is a legacy working value, preserved unchanged.
@@ -228,7 +244,8 @@ Available:
     at actual size. The printer's paper size must match the PDF.
     PDF text stays readable on white paper regardless of the desktop theme.
   - Preview generated documents and original historical PDFs in the app, with
-    page navigation, fit-page/fit-width views and percentage zoom. Save PDF is
+    page navigation, fit-page/fit-width views and percentage zoom, opening at
+    100%. Save PDF is
     optional and saves exactly the bytes shown; original PDFs remain unchanged.
   - Search booking numbers and air-waybill/master numbers.
   - View prior shipping-field changes through History. Reject stale updates
@@ -525,6 +542,7 @@ native/dotmatrix.*    Printer-font AWB output for the OKI ML320 Turbo
 native/awbform.cpp    Native vector AWB face (no recovered PDF assets)
 native/appearance.cpp Bundled fonts and desktop-palette-aware UI styling
 native/billoflading.cpp Supplied VICS freight BOL layout and field mapping
+tests/inline_cargo_tests.cpp In-place cargo, address book and BOL/dock receipt copying
 native/marine.cpp   Ocean BOL and dock receipt, cargo and notes continuation
 native/dangerousgoods.cpp Preserved air DG renderer (workflow paused)
 native/forms/     Sanitized AWB template and source/registration provenance

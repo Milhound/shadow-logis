@@ -216,6 +216,7 @@ int main(int argc,char **argv) {
                     auto note=store.blankCargo(doc); note.values["OLI:DESCRIPTION"]=description; store.save(note);
                 }
             }
+            std::function<void()> checkCargo;
             RecordEditor editor(store,doc); editor.show(); app.processEvents(); app.processEvents();
             if(source=="OBL.TPS") {
                 const auto beforeCargo=store.cargoLines(doc);
@@ -223,7 +224,7 @@ int main(int argc,char **argv) {
                 auto *section=editor.findChild<QGroupBox *>("documentCargoSection");
                 require(section && section->isAncestorOf(cargo) && !editor.findChild<QPushButton *>("documentCargoLines"),"Cargo is not embedded in the document page");
                 require(cargo->rowCount()==6 && !showBlank->isChecked() && !cargo->isSortingEnabled(),"Cargo notes or blank filtering incorrect");
-                require(cargo->item(0,3)->text().contains("850 kg") && !cargo->item(1,1)->text().isEmpty(),"Cargo weights or notes missing");
+                require(cargo->item(0,3)->text()=="850" && !cargo->item(1,1)->text().isEmpty(),"Cargo weights or notes missing");
                 showBlank->setChecked(true); require(cargo->rowCount()==20,"Blank cargo rows lost");
                 for(int i=0;i<beforeCargo.size();++i) require(cargo->item(i,0)->data(Qt::UserRole).toLongLong()==beforeCargo[i].id,"Cargo order changed");
                 cargo->selectRow(1); require(editor.findChild<QPushButton *>("cargoEdit")->isEnabled(),"Blank cargo row cannot be edited");
@@ -231,15 +232,21 @@ int main(int argc,char **argv) {
                 const auto unchanged=store.cargoLines(doc);
                 for(int i=0;i<beforeCargo.size();++i) require(unchanged[i].values==beforeCargo[i].values && unchanged[i].version==beforeCargo[i].version,"Viewing cargo changed stored records");
                 const auto noteId=beforeCargo.last().id; cargo->selectRow(5);
-                const auto edited=runEditor(editor.findChild<QPushButton *>("cargoEdit"),[&](RecordEditor *row) {
-                    require(row->value.id==noteId,"Filtered cargo Edit opened the wrong record"); row->findChild<QLineEdit *>("OLI:DESCRIPTION")->setText("REVISED RELEASE NOTE");
+                QTimer::singleShot(0,&editor,[&] {
+                    auto *row=dynamic_cast<RecordEditor *>(QApplication::activeModalWidget()); if(!row || row->value.id!=noteId) return;
+                    row->findChild<QLineEdit *>("OLI:DESCRIPTION")->setText("REVISED RELEASE NOTE"); row->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save)->click();
                 });
-                require(edited==noteId && cargo->item(cargo->currentRow(),1)->text()=="REVISED RELEASE NOTE","Cargo edit did not refresh the selected row");
-                const auto added=runEditor(editor.findChild<QPushButton *>("cargoAdd"),[&](RecordEditor *row) { row->findChild<QLineEdit *>("OLI:DESCRIPTION")->setText("ADDITIONAL HANDLING NOTE"); });
-                require(cargo->rowCount()==7 && cargo->item(cargo->currentRow(),0)->data(Qt::UserRole).toLongLong()==added,"New cargo was not selected");
-                const auto changed=store.cargoLines(doc);
-                for(int i=0;i<beforeCargo.size();++i) if(beforeCargo[i].id!=noteId) require(changed[i].values==beforeCargo[i].values && changed[i].version==beforeCargo[i].version,"Cargo edit changed a sibling record");
-                require(store.record(doc.id).values==doc.values && store.record(doc.id).version==doc.version,"Cargo edit changed the document header");
+                editor.findChild<QPushButton *>("cargoEdit")->click();
+                require(cargo->item(cargo->currentRow(),1)->text()=="REVISED RELEASE NOTE","Row details did not refresh the selected row");
+                editor.findChild<QPushButton *>("cargoAdd")->click(); require(cargo->rowCount()==7 && cargo->currentRow()==6,"New cargo was not selected");
+                cargo->item(6,1)->setText("ADDITIONAL HANDLING NOTE");
+                const auto pending=store.cargoLines(doc); require(pending.size()==beforeCargo.size() && pending.last().values==beforeCargo.last().values,"Pending cargo was stored before Save");
+                auto *rows=dynamic_cast<CargoRows *>(editor.findChild<QWidget *>("cargoEditor")); require(rows && rows->changedLines().size()==2,"Unedited cargo rows marked as changed");
+                checkCargo=[&store,doc,beforeCargo,noteId] {
+                    const auto changed=store.cargoLines(doc);
+                    require(changed.size()==beforeCargo.size()+1 && changed.last().values["OLI:DESCRIPTION"]=="ADDITIONAL HANDLING NOTE","Added cargo row not saved");
+                    for(int i=0;i<beforeCargo.size();++i) if(beforeCargo[i].id!=noteId) require(changed[i].values==beforeCargo[i].values && changed[i].version==beforeCargo[i].version,"Cargo edit changed a sibling record");
+                };
                 if(argc==3) {
                     auto *scroll=editor.findChild<QScrollArea *>("documentEditorScroll"); scroll->ensureWidgetVisible(section,0,0); app.processEvents();
                     editor.grab().save(QString::fromLocal8Bit(argv[2])+"/inline-cargo.png");
@@ -304,7 +311,7 @@ int main(int argc,char **argv) {
             require(store.record(doc.id).values==doc.values && store.record(doc.id).version==doc.version && field->text()=="UI Example","Preview saved or discarded changes");
             if(pendingCargo) pendingCargo->item(0,1)->setText(originalWeight);
             if(country) country->setText(originalCountry);
-            editor.findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save)->click(); require(editor.result()==QDialog::Accepted,"Document save failed");
+            editor.findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save)->click(); require(editor.result()==QDialog::Accepted,"Document save failed"); if(checkCargo) checkCargo();
             const auto saved=store.record(doc.id); require(saved.values[key]=="UI Example","Document change not saved");
             for(auto it=doc.values.begin();it!=doc.values.end();++it) if(it.key()!=key) if(saved.values[it.key()]!=it.value()) throw std::runtime_error(("Document layout changed unrelated data: "+source+" "+it.key()+" before="+valueText(it.value())+" after="+valueText(saved.values[it.key()])).toStdString());
             RecordEditor reopened(store,saved); require(reopened.findChild<QLineEdit *>(key)->text()=="UI Example","Document change not reopened");

@@ -260,6 +260,16 @@ Record marineDocumentFromDocument(const Record &source, Record target) {
     }
     for(const auto &key : {"NATIVE:FORWARDER_ADDRESS","NATIVE:CARRIER_NAME"})
         if(source.values.contains(key)) target.values[key]=source.values[key];
+    // The same box is an address array on the bill and one text field on the receipt.
+    const auto onwardFrom=from+(source.source=="OBL.TPS" ? "ONWARD_ARRAY" : "ON_NAME"),onwardTo=to+(target.source=="OBL.TPS" ? "ONWARD_ARRAY" : "ON_NAME");
+    if(const auto onward=valueText(source.values[onwardFrom]).trimmed(); !onward.isEmpty() && target.values.contains(onwardTo)) {
+        if(target.values[onwardTo].isArray()) {
+            auto lines=onward.split('\n'); const int count=target.values[onwardTo].toArray().size();
+            if(lines.size()>count) throw std::runtime_error("Onward routing exceeds the destination form capacity.");
+            while(lines.size()<count) lines<<"";
+            target.values[onwardTo]=QJsonArray::fromStringList(lines);
+        } else target.values[onwardTo]=onward;
+    }
     const auto note=source.values[from+(source.source=="OBL.TPS" ? "BL_INSTRUCTIONS" : "INSTRUCTIONS_COMMENTS")];
     if(!note.isUndefined()) target.values[to+(target.source=="OBL.TPS" ? "BL_INSTRUCTIONS" : "INSTRUCTIONS_COMMENTS")]=note;
     target.values["NATIVE:MARINE_SOURCE_ID"]=QString::number(source.id);

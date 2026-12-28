@@ -253,7 +253,7 @@ Record Store::record(qint64 id) const {
     }
     return out;
 }
-qint64 Store::save(const Record &input) {
+qint64 Store::write(const Record &input,bool seedCargo) {
     Record r = calculateEntry(input);
     if (r.source.isEmpty() || r.values.isEmpty()) fail("Record needs a source and fields");
     if (editableFields(r.source).isEmpty()) fail("Editing is not enabled for this record type");
@@ -262,145 +262,173 @@ qint64 Store::save(const Record &input) {
     if (r.source == "CUSTOMER.TPS" || r.source == "CONTACTS.TPS") {
         if (recordTitle(r).trimmed().isEmpty()) fail("A name is required");
     } else if (recordReference(r).trimmed().isEmpty()) fail("A reference is required");
-    if (!db.transaction()) fail(db.lastError().text());
+    qint64 id = r.id;
+    const auto prior = id ? record(id) : Record{};
+    if (r.values.value("NATIVE:DELETED_AT") != prior.values.value("NATIVE:DELETED_AT")) fail("Use the delete or restore action");
+    if (!prior.values.value("NATIVE:DELETED_AT").toString().isEmpty()) fail("Restore this record before editing it");
+    if (r.values.contains("NATIVE:BOOKING_ID")) {
+        bool ok = false; const auto bookingId = r.values["NATIVE:BOOKING_ID"].toString().toLongLong(&ok);
+        if (!ok || record(bookingId).source != "BOOKING.TPS" ||
+            !QStringList{"AWB.TPS","OBL.TPS","DODR.TPS","PLIST.TPS","CERTORGN.TPS","SIGHT.TPS",DangerousGoodsSource}.contains(r.source)) fail("Invalid linked booking");
+        if(!id && !record(bookingId).values.value("NATIVE:DELETED_AT").toString().isEmpty()) fail("Restore the shipment before creating documents");
+    }
+    if (id && r.values.value("NATIVE:BOOKING_ID") != prior.values.value("NATIVE:BOOKING_ID")) fail("The linked booking cannot be changed");
+    Record marineSource;
+    for(const auto &key : {"NATIVE:MARINE_SOURCE_ID","NATIVE:MARINE_SOURCE_VERSION"})
+        if(id && r.values.value(key)!=prior.values.value(key)) fail("The source document link cannot be changed");
+    if(!id && r.values.contains("NATIVE:MARINE_SOURCE_ID")) {
+        if(!r.values.contains("NATIVE:BOOKING_ID")) fail("Choose a shipment before copying a marine document");
+        marineSource=record(r.values["NATIVE:MARINE_SOURCE_ID"].toString().toLongLong());
+        if(marineSource.version!=r.values["NATIVE:MARINE_SOURCE_VERSION"].toString().toInt()) fail("The source document changed. Reopen it before copying.");
+        marineDocumentFromDocument(marineSource,r); // validates types and shipment reference
+        const auto owner=marineSource.values.value("NATIVE:BOOKING_ID").toString();
+        if(!owner.isEmpty() && owner!=r.values.value("NATIVE:BOOKING_ID").toString()) fail("The source document belongs to another shipment");
+    }
+    if(cargo && id) {
+        const auto prefix=editableFields(r.source).first().first.section(':',0,0)+':';
+        const auto parentSource=r.source=="DODRLINE.TPS" ? "DODR.TPS" : r.source=="OBLLINE.TPS" ? "OBL.TPS" : r.source=="PLLINE.TPS" ? "PLIST.TPS" : "CERTORGN.TPS";
+        bool active=false;
+        for(const auto &parent : records({parentSource})) {
+            const auto pp=editableFields(parent.source).first().first.section(':',0,0)+':';
+            if(parent.values[pp+"REFERENCE_NUMBER"]==r.values[prefix+"REFERENCE_NUMBER"] && parent.values[pp+"ID_SEQUENCE"]==r.values[prefix+"ID_SEQUENCE"]) { active=true; break; }
+        }
+        if(!active) fail("Restore the parent document before editing cargo.");
+    }
+    if (r.source == "AWB.TPS") {
+        bool cargoChanged = !id;
+        for (const auto &key : airCargoKeys()) cargoChanged |= r.values[key] != prior.values[key];
+        if (cargoChanged) {
+            const auto totals = airCargoTotals(r.values);
+            r.values["AWB:PIECES_TOTAL"] = totals.pieces; r.values["AWB:GROSS_WEIGHT_TOTAL"] = totals.grossWeight;
+        }
+    }
+    QMap<QString,QJsonObject> fields;
+    for (const auto &item : schema(r.source).value("fields").toArray()) {
+        const auto f = item.toObject(); fields[f["name"].toString()] = f;
+    }
+    for (const auto &[key,label] : editableFields(r.source)) {
+        if (!r.values.contains(key) || (id && r.values[key] == prior.values[key])) continue;
+        const auto f = fields.value(key); const auto value = r.values[key];
+        const int count = vicsOrderKeys().contains(key) ? 8 : f.value("elements").toInt(1), type = f.value("type").toInt();
+        if ((count > 1 && (!value.isArray() || value.toArray().size() != count)) || (count <= 1 && !value.isString()))
+            fail(label + ": invalid field shape");
+        QJsonArray values = count > 1 ? value.toArray() : QJsonArray{value};
+        for (const auto &entry : values) {
+            if (!entry.isString()) fail(label + ": text value required");
+            const auto text = entry.toString();
+            if (isDateField(key)) {
+                bool ok = false; const auto days = text.toLongLong(&ok);
+                if (!ok || (days != 0 && (days < 4 || days > 2994626))) fail(label + ": invalid date");
+            } else if (type >= 1 && type <= 10 && type != 4) {
+                const auto pattern = type <= 7 ? "^[0-9]+$" : "^[0-9]+(?:\\.[0-9]+)?$";
+                if (!QRegularExpression(pattern).match(text).hasMatch()) fail(label + ": a nonnegative number is required");
+            }
+        }
+    }
+    if (id) {
+        const auto old = prior;
+        if (old.source != r.source || old.version != r.version) fail("Record changed since it was opened. Reload it before saving.");
+        for (auto field = old.values.begin(); field != old.values.end(); ++field)
+            if ((field.key().endsWith(":REFERENCE_NUMBER") || field.key().endsWith(":ID_SEQUENCE") ||
+                 field.key() == "CUS:NUMBER" || field.key() == "CTA:NUMBER" || field.key() == "BOO:QUOTE_NUMBER") &&
+                r.values.value(field.key()) != field.value()) fail("An existing record's identity cannot be changed");
+        QSqlQuery history(db); history.prepare("INSERT INTO record_history VALUES(?,?,?,?)");
+        history.addBindValue(id); history.addBindValue(old.version); history.addBindValue(json(old.values));
+        history.addBindValue(QDateTime::currentDateTimeUtc().toString(Qt::ISODate)); execute(history);
+        QSqlQuery update(db); update.prepare("UPDATE records SET values_json=?,version=version+1 WHERE id=? AND version=?");
+        update.addBindValue(json(r.values)); update.addBindValue(id); update.addBindValue(r.version); execute(update);
+        if (update.numRowsAffected() != 1) fail("Concurrent record modification");
+    } else {
+        if (cargo) {
+            const auto prefix = editableFields(r.source).first().first.section(':',0,0) + ':';
+            const auto parentSource = r.source == "DODRLINE.TPS" ? "DODR.TPS" : r.source == "OBLLINE.TPS" ? "OBL.TPS" : r.source == "PLLINE.TPS" ? "PLIST.TPS" : "CERTORGN.TPS";
+            bool found = false;
+            for (const auto &parent : records({parentSource})) {
+                const auto pp = editableFields(parent.source).first().first.section(':',0,0) + ':';
+                if (parent.values[pp+"REFERENCE_NUMBER"] == r.values[prefix+"REFERENCE_NUMBER"] &&
+                    parent.values[pp+"ID_SEQUENCE"] == r.values[prefix+"ID_SEQUENCE"]) { found = true; break; }
+            }
+            if (!found) fail("Cargo line has no matching document");
+            const auto lineKey = cargoLineNumberKey(r.source);
+            QSqlQuery next(db); next.prepare("SELECT COALESCE(MAX(CAST(json_extract(values_json,?) AS REAL)),0)+1 FROM records WHERE source=? AND json_extract(values_json,?)=? AND json_extract(values_json,?)=?");
+            next.addBindValue("$.\""+lineKey+"\""); next.addBindValue(r.source);
+            next.addBindValue("$.\""+prefix+"REFERENCE_NUMBER\""); next.addBindValue(r.values[prefix+"REFERENCE_NUMBER"].toString());
+            next.addBindValue("$.\""+prefix+"ID_SEQUENCE\""); next.addBindValue(r.values[prefix+"ID_SEQUENCE"].toString()); execute(next);
+            if (!next.next()) fail("Cannot allocate cargo line number");
+            r.values[lineKey] = next.value(0).toString();
+        }
+        // Allocate legacy-style identities inside the same transaction as the insert.
+        // SQLite serializes writers; a competing snapshot fails instead of reusing an ID.
+        for (auto field = r.values.begin(); field != r.values.end(); ++field) {
+            if (!cargo && (field.key().endsWith(":ID_SEQUENCE") || field.key() == "CUS:NUMBER" ||
+                field.key() == "CTA:NUMBER" || field.key() == "BOO:QUOTE_NUMBER")) {
+                QSqlQuery next(db); next.prepare("SELECT COALESCE(MAX(CAST(json_extract(values_json,?) AS INTEGER)),0)+1 FROM records WHERE source=?");
+                next.addBindValue("$.\"" + field.key() + "\""); next.addBindValue(r.source); execute(next);
+                if (!next.next()) fail("Cannot allocate record number");
+                field.value() = next.value(0).toString();
+            }
+            if (!cargo && r.source!=DangerousGoodsSource && !r.values.contains("NATIVE:BOOKING_ID") && field.key().endsWith(":REFERENCE_NUMBER")) {
+                QSqlQuery duplicate(db); duplicate.prepare("SELECT 1 FROM records WHERE source=? AND lower(trim(json_extract(values_json,?)))=lower(trim(?)) LIMIT 1");
+                duplicate.addBindValue(r.source); duplicate.addBindValue("$.\"" + field.key() + "\"");
+                duplicate.addBindValue(field.value().toString()); execute(duplicate);
+                if (duplicate.next()) fail("This reference already exists in this record type");
+            }
+        }
+        QSqlQuery table(db); table.prepare("SELECT table_id FROM datasets WHERE source=? ORDER BY table_id LIMIT 1"); table.addBindValue(r.source); execute(table);
+        const bool hasTable=table.next();
+        if (!hasTable && r.source!=DangerousGoodsSource) fail("No imported schema exists for this record type");
+        QSqlQuery insert(db); insert.prepare("INSERT INTO records(source,table_id,values_json) VALUES(?,?,?)");
+        insert.addBindValue(r.source); insert.addBindValue(hasTable ? table.value(0) : QVariant(0)); insert.addBindValue(json(r.values)); execute(insert);
+        id = insert.lastInsertId().toLongLong();
+        // Seed the document's first cargo line from the booking in the same
+        // transaction. A failed line insert must not leave a partial document.
+        if(seedCargo && r.values.contains("NATIVE:BOOKING_ID") && !cargoSource(r.source).first.isEmpty()) {
+            auto initialLines=cargoLines(r);
+            if(!initialLines.isEmpty()) {
+                QSqlQuery cargoTable(db); cargoTable.prepare("SELECT table_id FROM datasets WHERE source=? ORDER BY table_id LIMIT 1"); cargoTable.addBindValue(initialLines.first().source); execute(cargoTable);
+                if(!cargoTable.next()) fail("No cargo schema exists for this document type");
+                int number=0;
+                for(auto &initial : initialLines) {
+                    initial.values[cargoLineNumberKey(initial.source)]=QString::number(++number);
+                    QSqlQuery addCargo(db); addCargo.prepare("INSERT INTO records(source,table_id,values_json) VALUES(?,?,?)");
+                    addCargo.addBindValue(initial.source); addCargo.addBindValue(cargoTable.value(0)); addCargo.addBindValue(json(initial.values)); execute(addCargo);
+                }
+            }
+        }
+    }
+    return id;
+}
+qint64 Store::save(const Record &record) {
+    if(!db.transaction()) fail(db.lastError().text());
     try {
-        qint64 id = r.id;
-        const auto prior = id ? record(id) : Record{};
-        if (r.values.value("NATIVE:DELETED_AT") != prior.values.value("NATIVE:DELETED_AT")) fail("Use the delete or restore action");
-        if (!prior.values.value("NATIVE:DELETED_AT").toString().isEmpty()) fail("Restore this record before editing it");
-        if (r.values.contains("NATIVE:BOOKING_ID")) {
-            bool ok = false; const auto bookingId = r.values["NATIVE:BOOKING_ID"].toString().toLongLong(&ok);
-            if (!ok || record(bookingId).source != "BOOKING.TPS" ||
-                !QStringList{"AWB.TPS","OBL.TPS","DODR.TPS","PLIST.TPS","CERTORGN.TPS","SIGHT.TPS",DangerousGoodsSource}.contains(r.source)) fail("Invalid linked booking");
-            if(!id && !record(bookingId).values.value("NATIVE:DELETED_AT").toString().isEmpty()) fail("Restore the shipment before creating documents");
-        }
-        if (id && r.values.value("NATIVE:BOOKING_ID") != prior.values.value("NATIVE:BOOKING_ID")) fail("The linked booking cannot be changed");
-        Record marineSource;
-        for(const auto &key : {"NATIVE:MARINE_SOURCE_ID","NATIVE:MARINE_SOURCE_VERSION"})
-            if(id && r.values.value(key)!=prior.values.value(key)) fail("The source document link cannot be changed");
-        if(!id && r.values.contains("NATIVE:MARINE_SOURCE_ID")) {
-            if(!r.values.contains("NATIVE:BOOKING_ID")) fail("Choose a shipment before copying a marine document");
-            marineSource=record(r.values["NATIVE:MARINE_SOURCE_ID"].toString().toLongLong());
-            if(marineSource.version!=r.values["NATIVE:MARINE_SOURCE_VERSION"].toString().toInt()) fail("The source document changed. Reopen it before copying.");
-            marineDocumentFromDocument(marineSource,r); // validates types and shipment reference
-            const auto owner=marineSource.values.value("NATIVE:BOOKING_ID").toString();
-            if(!owner.isEmpty() && owner!=r.values.value("NATIVE:BOOKING_ID").toString()) fail("The source document belongs to another shipment");
-        }
-        if(cargo && id) {
-            const auto prefix=editableFields(r.source).first().first.section(':',0,0)+':';
-            const auto parentSource=r.source=="DODRLINE.TPS" ? "DODR.TPS" : r.source=="OBLLINE.TPS" ? "OBL.TPS" : r.source=="PLLINE.TPS" ? "PLIST.TPS" : "CERTORGN.TPS";
-            bool active=false;
-            for(const auto &parent : records({parentSource})) {
-                const auto pp=editableFields(parent.source).first().first.section(':',0,0)+':';
-                if(parent.values[pp+"REFERENCE_NUMBER"]==r.values[prefix+"REFERENCE_NUMBER"] && parent.values[pp+"ID_SEQUENCE"]==r.values[prefix+"ID_SEQUENCE"]) { active=true; break; }
-            }
-            if(!active) fail("Restore the parent document before editing cargo.");
-        }
-        if (r.source == "AWB.TPS") {
-            bool cargoChanged = !id;
-            for (const auto &key : airCargoKeys()) cargoChanged |= r.values[key] != prior.values[key];
-            if (cargoChanged) {
-                const auto totals = airCargoTotals(r.values);
-                r.values["AWB:PIECES_TOTAL"] = totals.pieces; r.values["AWB:GROSS_WEIGHT_TOTAL"] = totals.grossWeight;
-            }
-        }
-        QMap<QString,QJsonObject> fields;
-        for (const auto &item : schema(r.source).value("fields").toArray()) {
-            const auto f = item.toObject(); fields[f["name"].toString()] = f;
-        }
-        for (const auto &[key,label] : editableFields(r.source)) {
-            if (!r.values.contains(key) || (id && r.values[key] == prior.values[key])) continue;
-            const auto f = fields.value(key); const auto value = r.values[key];
-            const int count = vicsOrderKeys().contains(key) ? 8 : f.value("elements").toInt(1), type = f.value("type").toInt();
-            if ((count > 1 && (!value.isArray() || value.toArray().size() != count)) || (count <= 1 && !value.isString()))
-                fail(label + ": invalid field shape");
-            QJsonArray values = count > 1 ? value.toArray() : QJsonArray{value};
-            for (const auto &entry : values) {
-                if (!entry.isString()) fail(label + ": text value required");
-                const auto text = entry.toString();
-                if (isDateField(key)) {
-                    bool ok = false; const auto days = text.toLongLong(&ok);
-                    if (!ok || (days != 0 && (days < 4 || days > 2994626))) fail(label + ": invalid date");
-                } else if (type >= 1 && type <= 10 && type != 4) {
-                    const auto pattern = type <= 7 ? "^[0-9]+$" : "^[0-9]+(?:\\.[0-9]+)?$";
-                    if (!QRegularExpression(pattern).match(text).hasMatch()) fail(label + ": a nonnegative number is required");
-                }
-            }
-        }
-        if (id) {
-            const auto old = prior;
-            if (old.source != r.source || old.version != r.version) fail("Record changed since it was opened. Reload it before saving.");
-            for (auto field = old.values.begin(); field != old.values.end(); ++field)
-                if ((field.key().endsWith(":REFERENCE_NUMBER") || field.key().endsWith(":ID_SEQUENCE") ||
-                     field.key() == "CUS:NUMBER" || field.key() == "CTA:NUMBER" || field.key() == "BOO:QUOTE_NUMBER") &&
-                    r.values.value(field.key()) != field.value()) fail("An existing record's identity cannot be changed");
-            QSqlQuery history(db); history.prepare("INSERT INTO record_history VALUES(?,?,?,?)");
-            history.addBindValue(id); history.addBindValue(old.version); history.addBindValue(json(old.values));
-            history.addBindValue(QDateTime::currentDateTimeUtc().toString(Qt::ISODate)); execute(history);
-            QSqlQuery update(db); update.prepare("UPDATE records SET values_json=?,version=version+1 WHERE id=? AND version=?");
-            update.addBindValue(json(r.values)); update.addBindValue(id); update.addBindValue(r.version); execute(update);
-            if (update.numRowsAffected() != 1) fail("Concurrent record modification");
-        } else {
-            if (cargo) {
-                const auto prefix = editableFields(r.source).first().first.section(':',0,0) + ':';
-                const auto parentSource = r.source == "DODRLINE.TPS" ? "DODR.TPS" : r.source == "OBLLINE.TPS" ? "OBL.TPS" : r.source == "PLLINE.TPS" ? "PLIST.TPS" : "CERTORGN.TPS";
-                bool found = false;
-                for (const auto &parent : records({parentSource})) {
-                    const auto pp = editableFields(parent.source).first().first.section(':',0,0) + ':';
-                    if (parent.values[pp+"REFERENCE_NUMBER"] == r.values[prefix+"REFERENCE_NUMBER"] &&
-                        parent.values[pp+"ID_SEQUENCE"] == r.values[prefix+"ID_SEQUENCE"]) { found = true; break; }
-                }
-                if (!found) fail("Cargo line has no matching document");
-                const auto lineKey = cargoLineNumberKey(r.source);
-                QSqlQuery next(db); next.prepare("SELECT COALESCE(MAX(CAST(json_extract(values_json,?) AS REAL)),0)+1 FROM records WHERE source=? AND json_extract(values_json,?)=? AND json_extract(values_json,?)=?");
-                next.addBindValue("$.\""+lineKey+"\""); next.addBindValue(r.source);
-                next.addBindValue("$.\""+prefix+"REFERENCE_NUMBER\""); next.addBindValue(r.values[prefix+"REFERENCE_NUMBER"].toString());
-                next.addBindValue("$.\""+prefix+"ID_SEQUENCE\""); next.addBindValue(r.values[prefix+"ID_SEQUENCE"].toString()); execute(next);
-                if (!next.next()) fail("Cannot allocate cargo line number");
-                r.values[lineKey] = next.value(0).toString();
-            }
-            // Allocate legacy-style identities inside the same transaction as the insert.
-            // SQLite serializes writers; a competing snapshot fails instead of reusing an ID.
-            for (auto field = r.values.begin(); field != r.values.end(); ++field) {
-                if (!cargo && (field.key().endsWith(":ID_SEQUENCE") || field.key() == "CUS:NUMBER" ||
-                    field.key() == "CTA:NUMBER" || field.key() == "BOO:QUOTE_NUMBER")) {
-                    QSqlQuery next(db); next.prepare("SELECT COALESCE(MAX(CAST(json_extract(values_json,?) AS INTEGER)),0)+1 FROM records WHERE source=?");
-                    next.addBindValue("$.\"" + field.key() + "\""); next.addBindValue(r.source); execute(next);
-                    if (!next.next()) fail("Cannot allocate record number");
-                    field.value() = next.value(0).toString();
-                }
-                if (!cargo && r.source!=DangerousGoodsSource && !r.values.contains("NATIVE:BOOKING_ID") && field.key().endsWith(":REFERENCE_NUMBER")) {
-                    QSqlQuery duplicate(db); duplicate.prepare("SELECT 1 FROM records WHERE source=? AND lower(trim(json_extract(values_json,?)))=lower(trim(?)) LIMIT 1");
-                    duplicate.addBindValue(r.source); duplicate.addBindValue("$.\"" + field.key() + "\"");
-                    duplicate.addBindValue(field.value().toString()); execute(duplicate);
-                    if (duplicate.next()) fail("This reference already exists in this record type");
-                }
-            }
-            QSqlQuery table(db); table.prepare("SELECT table_id FROM datasets WHERE source=? ORDER BY table_id LIMIT 1"); table.addBindValue(r.source); execute(table);
-            const bool hasTable=table.next();
-            if (!hasTable && r.source!=DangerousGoodsSource) fail("No imported schema exists for this record type");
-            QSqlQuery insert(db); insert.prepare("INSERT INTO records(source,table_id,values_json) VALUES(?,?,?)");
-            insert.addBindValue(r.source); insert.addBindValue(hasTable ? table.value(0) : QVariant(0)); insert.addBindValue(json(r.values)); execute(insert);
-            id = insert.lastInsertId().toLongLong();
-            // Seed the document's first cargo line from the booking in the same
-            // transaction. A failed line insert must not leave a partial document.
-            if(r.values.contains("NATIVE:BOOKING_ID") && !cargoSource(r.source).first.isEmpty()) {
-                auto initialLines=cargoLines(r);
-                if(!initialLines.isEmpty()) {
-                    QSqlQuery cargoTable(db); cargoTable.prepare("SELECT table_id FROM datasets WHERE source=? ORDER BY table_id LIMIT 1"); cargoTable.addBindValue(initialLines.first().source); execute(cargoTable);
-                    if(!cargoTable.next()) fail("No cargo schema exists for this document type");
-                    int number=0;
-                    for(auto &initial : initialLines) {
-                        initial.values[cargoLineNumberKey(initial.source)]=QString::number(++number);
-                        QSqlQuery addCargo(db); addCargo.prepare("INSERT INTO records(source,table_id,values_json) VALUES(?,?,?)");
-                        addCargo.addBindValue(initial.source); addCargo.addBindValue(cargoTable.value(0)); addCargo.addBindValue(json(initial.values)); execute(addCargo);
-                    }
-                }
-            }
-        }
-        if (!db.commit()) fail(db.lastError().text());
+        const auto id=write(record);
+        if(!db.commit()) fail(db.lastError().text());
         return id;
-    } catch (...) { db.rollback(); throw; }
+    } catch(...) { db.rollback(); throw; }
+}
+qint64 Store::saveDocument(const Record &document,const QList<Record> &cargo) {
+    const auto [lineSource,prefix]=cargoSource(document.source);
+    if(lineSource.isEmpty()) fail("Separate cargo rows are not supported for this document type");
+    if(!db.transaction()) fail(db.lastError().text());
+    try {
+        const auto id=write(document,false); const auto saved=record(id);
+        const auto pp=editableFields(saved.source).first().first.section(':',0,0)+':';
+        for(auto line : cargo) {
+            if(line.source!=lineSource || (!document.id && line.id)) fail("A cargo row belongs to another document");
+            if(!line.id) for(const auto &key : {"REFERENCE_NUMBER","ID_SEQUENCE"}) line.values[prefix+key]=saved.values[pp+key];
+            for(const auto &key : {"REFERENCE_NUMBER","ID_SEQUENCE"}) if(line.values[prefix+key]!=saved.values[pp+key]) fail("A cargo row belongs to another document");
+            write(line);
+        }
+        if(!db.commit()) fail(db.lastError().text());
+        return id;
+    } catch(...) { db.rollback(); throw; }
+}
+void Store::saveCargo(const QList<Record> &cargo) {
+    if(!db.transaction()) fail(db.lastError().text());
+    try {
+        for(const auto &line : cargo) { if(cargoLineNumberKey(line.source).isEmpty()) fail("Unsupported cargo source"); write(line); }
+        if(!db.commit()) fail(db.lastError().text());
+    } catch(...) { db.rollback(); throw; }
 }
 Record Store::insertDuplicate(Record r) {
     // Runs inside duplicateShipment's transaction. Cargo rows keep the line and

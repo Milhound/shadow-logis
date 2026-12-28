@@ -85,6 +85,7 @@ int main(int argc, char **argv) {
         require(waitFor([&] { return coloredPixels(view->viewport()->grab().toImage(), false)>1000; }), "Second page did not render");
         page->setValue(3); require(!next->isEnabled() && previous->isEnabled(), "Last-page boundaries");
         previous->click(); require(page->value()==2, "Previous page navigation");
+        require(zoom->currentText()=="100%" && view->zoomMode()==QPdfView::ZoomMode::Custom && qAbs(view->zoomFactor()-1)<0.001, "Preview does not open at 100%");
         zoom->setCurrentText("150%");
         require(view->zoomMode()==QPdfView::ZoomMode::Custom && qAbs(view->zoomFactor()-1.5)<0.001, "Custom zoom");
         zoom->setCurrentText("Fit width"); require(view->zoomMode()==QPdfView::ZoomMode::FitToWidth, "Fit width");

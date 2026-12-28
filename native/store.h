@@ -23,6 +23,10 @@ public:
     QList<Record> records(const QStringList &sources, bool includeDeleted = false) const;
     Record record(qint64 id) const;
     qint64 save(const Record &record);
+    // Saves a document and its edited cargo rows in one transaction. For a new
+    // document, cargo is the complete list of rows, replacing the automatic copy.
+    qint64 saveDocument(const Record &document,const QList<Record> &cargo);
+    void saveCargo(const QList<Record> &cargo);
     // Copies a shipment, its documents and cargo rows under a new reference, in
     // one transaction. Shipment-specific amounts, dates and numbers start blank.
     DuplicatedShipment duplicateShipment(const Record &shipment,const QString &reference);
@@ -47,6 +51,7 @@ public:
     void backup(const QString &destination) const;
 private:
     Record insertDuplicate(Record record);
+    qint64 write(const Record &record,bool seedCargo=true); // Caller owns the transaction.
     void setRecordDeleted(const Record &record,bool deleted);
     QString connection;
     QSqlDatabase db;

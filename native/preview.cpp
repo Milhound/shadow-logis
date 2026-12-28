@@ -40,10 +40,11 @@ DocumentPreview::DocumentPreview(QByteArray pdf, const QString &title, QString s
     pageCount = new QLabel;
     zoom = new QComboBox; zoom->setObjectName("previewZoom"); zoom->setAccessibleName("Zoom");
     zoom->addItems({"Fit page", "Fit width", "50%", "75%", "100%", "125%", "150%", "200%"});
+    zoom->setCurrentText("100%"); // Matches the view's starting zoom below.
     toolbar->addWidget(previous); toolbar->addWidget(page); toolbar->addWidget(pageCount); toolbar->addWidget(next);
     toolbar->addStretch(); toolbar->addWidget(new QLabel("Zoom")); toolbar->addWidget(zoom); layout->addLayout(toolbar);
     view = new QPdfView; view->setObjectName("previewView");
-    view->setPageMode(QPdfView::PageMode::SinglePage); view->setZoomMode(QPdfView::ZoomMode::FitInView);
+    view->setPageMode(QPdfView::PageMode::SinglePage); view->setZoomMode(QPdfView::ZoomMode::Custom); view->setZoomFactor(1);
     view->setDocument(&document); layout->addWidget(view, 1);
     message = new QLabel; message->setObjectName("previewMessage"); message->setTextFormat(Qt::PlainText);
     message->setWordWrap(true); layout->addWidget(message);
